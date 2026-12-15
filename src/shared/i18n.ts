@@ -62,7 +62,7 @@ export const STRINGS = {
       title: 'הגדרות SunSync',
       tabs: {
         providers: 'ספקי AI',
-        companion: 'Companion',
+        companion: 'נייד',
         capture: 'לכידה ותפריט',
         general: 'כללי ופרטיות',
       },

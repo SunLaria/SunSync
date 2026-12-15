@@ -126,6 +126,29 @@ export const CompanionSecurityCard: React.FC<CompanionSecurityCardProps> = ({
           </div>
         )}
 
+        {companionStatus.pairingCode && (
+          <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-indigo-400/25 bg-indigo-500/10 px-3 py-2">
+            <div className="min-w-0">
+              <div className="text-[10px] font-medium text-indigo-300">
+                {isHe ? 'קוד צימוד חד-פעמי (לחיבור ידני / אייפון)' : 'One-time pairing code (manual / iOS PWA)'}
+              </div>
+              <div dir="ltr" className="font-mono text-base font-bold tracking-[0.22em] text-ink">
+                {companionStatus.pairingCode.length === 6
+                  ? `${companionStatus.pairingCode.slice(0, 3)} ${companionStatus.pairingCode.slice(3)}`
+                  : companionStatus.pairingCode}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void copyTextToClipboard(companionStatus.pairingCode || '')}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-500/20 px-2.5 py-1.5 text-[11px] font-medium text-indigo-200 transition hover:bg-indigo-500 hover:text-white"
+            >
+              <Copy className="h-3 w-3" />
+              <span>{copyLabel}</span>
+            </button>
+          </div>
+        )}
+
         <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-black/10 bg-surface-elevated px-2.5 py-1.5 dark:border-white/10">
           <code dir="ltr" className="truncate font-mono text-[11px] text-accent">
             {companionStatus.url}

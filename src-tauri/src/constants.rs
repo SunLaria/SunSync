@@ -9,7 +9,7 @@ pub const HTTP_CONNECT_TIMEOUT_SECS: u64 = 6;
 pub const HTTP_POOL_IDLE_TIMEOUT_SECS: u64 = 60;
 pub const PROXY_DEFAULT_SIMPLE_TIMEOUT_MS: u64 = 15_000;
 pub const PROXY_DEFAULT_STREAM_TTFB_MS: u64 = 60_000;
-pub const PROXY_STREAM_IDLE_TIMEOUT_SECS: u64 = 60;
+pub const PROXY_STREAM_IDLE_TIMEOUT_SECS: u64 = 16;
 pub const PROXY_MAX_SIMPLE_RESPONSE_BYTES: usize = 10 * 1024 * 1024; // 10 MiB
 
 /// Companion LAN server security & lifecycle limits

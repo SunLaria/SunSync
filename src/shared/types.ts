@@ -112,6 +112,8 @@ export interface CompanionStatus {
   url: string;
   /** Short-lived single-use QR pairing URL (`/?pair=<code>`) */
   pairingUrl: string;
+  /** Short-lived 6-digit single-use pairing code for manual entry (e.g., iOS Home Screen PWA) */
+  pairingCode?: string | null;
   pairingExpiresAt?: number | null;
   connectedClients: number;
   pairedDevicesCount: number;
@@ -192,6 +194,7 @@ export interface AppSettings {
   systemPrompt: string;
   quickActions: QuickActionItem[];
   followUpChips: string[];
+  showFollowUpChips: boolean;
   companionEnabled: boolean;
   companionPort: number;
   companionPin: string;
@@ -300,6 +303,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   systemPrompt: DEFAULT_SYSTEM_PROMPT_HE,
   quickActions: DEFAULT_QUICK_ACTIONS,
   followUpChips: DEFAULT_FOLLOWUP_CHIPS_HE,
+  showFollowUpChips: true,
   // Secure-by-default: Companion LAN exposure is opt-in on brand-new installations
   companionEnabled: false,
   companionPort: 17842,

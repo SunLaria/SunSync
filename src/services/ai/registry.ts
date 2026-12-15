@@ -322,16 +322,22 @@ export async function streamWithPriorityFallback(
   }
 
   let lastError: unknown;
+  let stallRetriedCurrent = false;
   for (let i = 0; i < priorityIds.length; i++) {
     const model = priorityIds[i];
     const hasMoreFallbacks = i < priorityIds.length - 1;
-    if (i > 0) {
+    if (i > 0 && !stallRetriedCurrent) {
       req.onModelFallback?.(priorityIds[i - 1], model);
     }
+    let attemptProducedTokens = false;
     try {
       const result = await provider.streamChat({
         ...req,
         model,
+        onToken: (delta) => {
+          if (delta) attemptProducedTokens = true;
+          req.onToken(delta);
+        },
         // Fast 16s TTFB timeout when fallback models remain so a hung/throttled model
         // rapidly switches to a working Flash model instead of hanging 90 seconds!
         timeoutMs: hasMoreFallbacks ? 16_000 : 55_000,
@@ -345,9 +351,28 @@ export async function streamWithPriorityFallback(
       }
       const errStatus = err instanceof HttpStatusError ? err.status : 0;
       const errMsg = err instanceof Error ? err.message : String(err);
+      const isMidStreamStall =
+        attemptProducedTokens &&
+        (errMsg.toLowerCase().includes('stalled') ||
+          errMsg.toLowerCase().includes('timeout') ||
+          errMsg.toLowerCase().includes('network') ||
+          errMsg.toLowerCase().includes('stream read error'));
+
+      // If a working model started answering and stalled mid-stream, automatically retry ONCE
+      // cleanly on the same model before falling back so the user never has to click Retry manually!
+      if (isMidStreamStall && !stallRetriedCurrent) {
+        stallRetriedCurrent = true;
+        req.onModelFallback?.(model, model);
+        i -= 1; // re-run the exact same model once with clean reset
+        continue;
+      }
+      stallRetriedCurrent = false;
+
       const canRetry = isRetryableModelFailure(errStatus, errMsg);
       if (canRetry) {
-        opts?.onModelUnavailable?.(model);
+        if (!attemptProducedTokens) {
+          opts?.onModelUnavailable?.(model);
+        }
         if (hasMoreFallbacks) {
           continue;
         }

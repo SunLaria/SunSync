@@ -800,12 +800,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           onModelFallback: (fromModel, toModel) => {
             accumulated = '';
             pendingDelta = '';
-            set({
-              fallbackNotice:
-                settings.language === 'he'
+            const isSameModelRetry = fromModel === toModel;
+            set((s) => ({
+              messages: s.messages.map((m) =>
+                m.id === assistantMsg.id ? { ...m, content: '' } : m
+              ),
+              fallbackNotice: isSameModelRetry
+                ? settings.language === 'he'
+                  ? 'התשובה נתקעה באמצע — מנסה שוב אוטומטית...'
+                  : 'Response stalled mid-stream — retrying automatically...'
+                : settings.language === 'he'
                   ? `עומס/מגבלה ב-${fromModel} — עבר אוטומטית ל-${toModel}`
                   : `${fromModel} busy/restricted — switched automatically to ${toModel}`,
-            });
+            }));
           },
           onToken: (delta) => {
             accumulated += delta;
@@ -873,16 +880,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         })
         .catch(() => {});
 
-      set((s) => ({
-        isStreaming: false,
-        streamingMessageId: null,
-        abortController: null,
-        messages: s.messages.map((m) =>
-          m.id === assistantMsg.id
-            ? { ...m, content: result.text, modelUsed: result.modelUsed }
-            : m
-        ),
-      }));
+      set((s) => {
+        const stillActive = s.abortController === abortController;
+        return {
+          ...(stillActive
+            ? { isStreaming: false, streamingMessageId: null, abortController: null }
+            : {}),
+          messages: s.messages.map((m) =>
+            m.id === assistantMsg.id
+              ? { ...m, content: result.text, modelUsed: result.modelUsed }
+              : m
+          ),
+        };
+      });
 
       // 5. Post-Completion Smart Topic Routing (runs AFTER the answer finishes -> 0ms capture delay & far higher accuracy!)
       const shouldClassifyPost =
@@ -990,7 +1000,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         failureCategory: isAbort ? 'cancelled' : classifyFailureCategory(0, errMsg || ''),
       });
 
-      const finalText = accumulated || (errMsg ? `⚠️ ${errMsg}` : '*(נעצר על ידי המשתמש)*');
+      const stoppedLabel = settings.language === 'he' ? '*(בוטל)*' : '*(Cancelled)*';
+      const finalText = accumulated || (errMsg ? `⚠️ ${errMsg}` : stoppedLabel);
       await tauriApi.dbUpdateMessageContent(assistantMsg.id, finalText).catch(() => {});
       await tauriApi
         .companionBroadcast({
@@ -1002,15 +1013,22 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         })
         .catch(() => {});
 
-      set((s) => ({
-        isStreaming: false,
-        streamingMessageId: null,
-        abortController: null,
-        streamError: errMsg,
-        messages: s.messages.map((m) =>
-          m.id === assistantMsg.id ? { ...m, content: finalText } : m
-        ),
-      }));
+      set((s) => {
+        const stillActive = s.abortController === abortController;
+        return {
+          ...(stillActive
+            ? {
+                isStreaming: false,
+                streamingMessageId: null,
+                abortController: null,
+                streamError: errMsg,
+              }
+            : {}),
+          messages: s.messages.map((m) =>
+            m.id === assistantMsg.id ? { ...m, content: finalText } : m
+          ),
+        };
+      });
     }
   },
 
@@ -1087,12 +1105,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           onModelFallback: (fromModel, toModel) => {
             accumulated = '';
             pendingDelta = '';
-            set({
-              fallbackNotice:
-                settings.language === 'he'
+            const isSameModelRetry = fromModel === toModel;
+            set((s) => ({
+              messages: s.messages.map((m) =>
+                m.id === assistantMessageId ? { ...m, content: '' } : m
+              ),
+              fallbackNotice: isSameModelRetry
+                ? settings.language === 'he'
+                  ? 'התשובה נתקעה באמצע — מנסה שוב אוטומטית...'
+                  : 'Response stalled mid-stream — retrying automatically...'
+                : settings.language === 'he'
                   ? `עומס/מגבלה ב-${fromModel} — עבר אוטומטית ל-${toModel}`
                   : `${fromModel} busy/restricted — switched automatically to ${toModel}`,
-            });
+            }));
           },
           onToken: (delta) => {
             accumulated += delta;
@@ -1136,16 +1161,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         })
         .catch(() => {});
 
-      set((s) => ({
-        isStreaming: false,
-        streamingMessageId: null,
-        abortController: null,
-        messages: s.messages.map((m) =>
-          m.id === assistantMessageId
-            ? { ...m, content: result.text, modelUsed: result.modelUsed }
-            : m
-        ),
-      }));
+      set((s) => {
+        const stillActive = s.abortController === abortController;
+        return {
+          ...(stillActive
+            ? { isStreaming: false, streamingMessageId: null, abortController: null }
+            : {}),
+          messages: s.messages.map((m) =>
+            m.id === assistantMessageId
+              ? { ...m, content: result.text, modelUsed: result.modelUsed }
+              : m
+          ),
+        };
+      });
     } catch (err) {
       flushCompanionDelta();
       const isAbort = err instanceof DOMException && err.name === 'AbortError';
@@ -1159,7 +1187,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
       const finalText =
         accumulated ||
-        (errMsg ? `⚠️ ${errMsg}` : settings.language === 'he' ? '*(נעצר)*' : '*(Stopped)*');
+        (errMsg ? `⚠️ ${errMsg}` : settings.language === 'he' ? '*(בוטל)*' : '*(Cancelled)*');
       await tauriApi.dbUpdateMessageContent(assistantMessageId, finalText).catch(() => {});
       await tauriApi
         .companionBroadcast({
@@ -1171,23 +1199,42 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         })
         .catch(() => {});
 
-      set((s) => ({
-        isStreaming: false,
-        streamingMessageId: null,
-        abortController: null,
-        streamError: errMsg,
-        messages: s.messages.map((m) =>
-          m.id === assistantMessageId ? { ...m, content: finalText } : m
-        ),
-      }));
+      set((s) => {
+        const stillActive = s.abortController === abortController;
+        return {
+          ...(stillActive
+            ? {
+                isStreaming: false,
+                streamingMessageId: null,
+                abortController: null,
+                streamError: errMsg,
+              }
+            : {}),
+          messages: s.messages.map((m) =>
+            m.id === assistantMessageId ? { ...m, content: finalText } : m
+          ),
+        };
+      });
     }
   },
 
   stopStreaming: () => {
-    const ac = get().abortController;
+    const { abortController: ac, streamingMessageId, settings } = get();
     if (ac) {
       ac.abort();
-      set({ abortController: null, isStreaming: false, streamingMessageId: null });
+      const stoppedLabel = settings.language === 'he' ? '*(בוטל)*' : '*(Cancelled)*';
+      set((s) => ({
+        abortController: null,
+        isStreaming: false,
+        streamingMessageId: null,
+        messages: streamingMessageId
+          ? s.messages.map((m) =>
+              m.id === streamingMessageId && !m.content.trim()
+                ? { ...m, content: stoppedLabel }
+                : m
+            )
+          : s.messages,
+      }));
     }
   },
 }));

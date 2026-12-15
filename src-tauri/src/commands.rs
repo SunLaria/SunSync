@@ -98,6 +98,44 @@ pub fn return_to_fullscreen_hud(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_keyboard_language() -> window_utils::KeyboardLanguageInfo {
+    window_utils::get_active_keyboard_language()
+}
+
+#[tauri::command]
+pub async fn cycle_keyboard_language(
+    app: AppHandle,
+) -> Result<window_utils::KeyboardLanguageInfo, String> {
+    let app_clone = app.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel::<window_utils::KeyboardLanguageInfo>();
+    let _ = app.run_on_main_thread(move || {
+        let info = if let Some(win) = app_clone.get_webview_window("main") {
+            window_utils::cycle_keyboard_language(&win)
+        } else {
+            window_utils::get_active_keyboard_language()
+        };
+        let _ = tx.send(info);
+    });
+    rx.await
+        .map_err(|_| "Failed cycling keyboard layout".to_string())
+}
+
+#[tauri::command]
+pub async fn start_windows_voice_typing(app: AppHandle) -> Result<(), String> {
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_clone.get_webview_window("main") {
+            window_utils::activate_main_panel_for_input(&win);
+        }
+    });
+    // Wait briefly so WebView2 textarea has live OS keyboard focus before Win+H opens
+    tokio::time::sleep(Duration::from_millis(90)).await;
+    tokio::task::spawn_blocking(window_utils::send_windows_voice_typing_shortcut)
+        .await
+        .map_err(|e| format!("Voice typing thread error: {e}"))?
+}
+
+#[tauri::command]
 pub fn minimize_main_panel(app: AppHandle) -> Result<(), String> {
     let app_clone = app.clone();
     let _ = app.run_on_main_thread(move || {

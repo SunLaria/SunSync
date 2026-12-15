@@ -59,6 +59,16 @@ export const tauriApi = {
     isTauriRuntime() ? invoke<void>('activate_main_panel_for_input') : Promise.resolve(),
   returnToFullscreenHud: () =>
     isTauriRuntime() ? invoke<void>('return_to_fullscreen_hud') : Promise.resolve(),
+  getKeyboardLanguage: (): Promise<{ code: string; label: string }> =>
+    isTauriRuntime()
+      ? invoke<{ code: string; label: string }>('get_keyboard_language')
+      : Promise.resolve({ code: 'he', label: 'עב' }),
+  cycleKeyboardLanguage: (): Promise<{ code: string; label: string }> =>
+    isTauriRuntime()
+      ? invoke<{ code: string; label: string }>('cycle_keyboard_language')
+      : Promise.resolve({ code: 'en', label: 'EN' }),
+  startWindowsVoiceTyping: () =>
+    isTauriRuntime() ? invoke<void>('start_windows_voice_typing') : Promise.resolve(),
   minimizeMainPanel: () => (isTauriRuntime() ? invoke<void>('minimize_main_panel') : Promise.resolve()),
   toggleMainPanel: () => (isTauriRuntime() ? invoke<void>('toggle_main_panel') : Promise.resolve()),
   setExcludeFromCapture: (exclude: boolean) =>
@@ -207,6 +217,7 @@ export const tauriApi = {
           lanIp: '127.0.0.1',
           url: 'http://127.0.0.1:17842',
           pairingUrl: 'http://127.0.0.1:17842',
+          pairingCode: null,
           pairingExpiresAt: null,
           connectedClients: 0,
           pairedDevicesCount: 0,

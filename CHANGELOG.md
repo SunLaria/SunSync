@@ -2,42 +2,23 @@
 
 All notable changes to **SunSync** are documented in this file.
 
-## [Unreleased] — Production Readiness, Security & Reliability Hardening
+## [1.0.0] — Initial Public Release
 
-### Security (P0)
-- **Companion LAN Server Hardening (`src-tauri/src/companion_server.rs`, `companion/src/CompanionApp.tsx`):**
-  - Disabled LAN Companion by default for new installations (`companionEnabled = false`; explicit opt-in required). Existing installations preserve their prior setting safely.
-  - Replaced unauthenticated/optional-PIN mode with mandatory session authentication on all sensitive REST endpoints and WebSocket connections.
-  - Added cryptographic single-use 5-minute pairing codes exchanged via `POST /api/pair` for revocable, SHA-256-hashed session tokens stored in SQLite (`companion_sessions`).
-  - Added Paired Devices management UI in Settings with per-device revocation and "Revoke All" that immediately closes active WebSockets.
-  - Added per-IP rate limiting (`/api/pair`: 8/min, AI endpoints: 12/min), bounded IP tracking, 64 KiB JSON body limit, max 16 concurrent WebSocket clients, and strict `Host`/`Origin` DNS-rebinding & CSRF validation.
-  - Stripped `?pair=` query parameters from mobile browser history via `window.history.replaceState` and removed query-string credential attachment fallback.
-- **Content Security Policy (`src-tauri/tauri.conf.json`):** Enabled restrictive functional CSP (`default-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'`).
-- **Least-Privilege Tauri Capabilities (`src-tauri/capabilities/`):** Replaced broad `default.json` with separate `main.json` and `overlay.json` capability definitions.
-- **AI Proxy Hardening (`src-tauri/src/ai_proxy.rs`, `src-tauri/src/constants.rs`, `src-tauri/src/lib.rs`):**
-  - Enforced provider-to-host allowlist authorization before secret resolution to prevent cross-provider or arbitrary-host credential forwarding.
-  - Disabled HTTP redirects (`reqwest::redirect::Policy::none()`) on the proxy client.
-  - Replaced prefix checks with parsed `std::net::IpAddr` validation blocking cloud metadata (`169.254.169.254`) and spoofed private hostnames (`192.168.evil.com`).
-  - Enforced `GET`/`POST`-only HTTP method allowlist and 10 MiB non-streaming response cap.
-- **OAuth Hardening (`src-tauri/src/oauth.rs`):** Added single-flight loopback callback server tracking to cleanly supersede stale OAuth listeners.
+### Core Desktop & Floating HUD Experience
+- **Ultra-Lightweight Windows Floating HUD (Tauri v2 + React 18 + TypeScript + SQLite):** Permanent non-activating floating HUD (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST`) that floats cleanly above fullscreen YouTube & Zoom without popping up the Windows Taskbar and without stealing focus from or dismissing underlying windows/popups when hidden.
+- **DPI-Aware Multi-Monitor Capture & Quick Actions:** Global capture shortcut (`Ctrl + Shift + \``), global open/toggle chat shortcut (`Ctrl + Shift + Tab`), Frozen & Live Screen modes, instant **Copy Image** (lossless clipboard `CF_DIB`) and **Save Image** (PNG/JPG) actions directly in the cursor-anchored menu, customizable default post-selection action, and external-file drag & drop.
+- **Native Windows Pen & Stylus Support:** Automatic pen detection, bundled **`SunSyncCapture.exe`** and **`SunSyncOpen.exe`** Windows Pen helpers, forgiving stylus tap handling on Quick Actions, and natural Stylus Scroll + Long-Press Text Select in chat.
+- **Chat UX & Productivity:** Native Windows Voice Typing (`Win + H`), live OS keyboard language indicator & silent layout switcher (`עב` / `EN`), **Continue (`המשך`)** and compact **Retry (`חוזר`)** actions, inline **Cancel Thinking (`✕`)** button (Desktop + Companion), gentle first-token scroll nudge, post-completion Smart Topic Routing, configurable Quick Follow-Up Suggestions toggle, and Modern Frosted Glass & Classic themes (Dark & Light, Hebrew RTL & English LTR, KaTeX LaTeX).
 
-### Windows & Companion UX Improvements
-- **Fullscreen Video Overlay Fix (`src-tauri/src/window_utils.rs`, `src-tauri/src/commands.rs`):** Added `is_other_app_fullscreen()` detection so showing SunSync over fullscreen YouTube/Zoom after screenshot capture uses `SW_SHOWNOACTIVATE` + `HWND_TOPMOST | SWP_NOACTIVATE`, keeping the Windows Taskbar hidden until the user interacts with the overlay.
-- **Companion Auto Wi-Fi Sync & QR Refresh (`src-tauri/src/companion_server.rs`, `src/features/settings/CompanionSecurityCard.tsx`):** Added a background LAN IP watcher (4s interval) that automatically restarts the Companion server and rotates the pairing QR when Wi-Fi networks change, plus a manual **"רענן QR ורשת"** button in Settings.
+### Multi-Provider AI & Reliability
+- **Unified Multi-Provider AI:** Google Gemini (Native Desktop OAuth 2.0 PKCE + API Key with raised `8192` output token cap), OpenAI, Anthropic Claude, OpenRouter, DeepSeek, and 100% offline **Ollama / LM Studio**.
+- **Deterministic Fallback & Auto Stall Recovery:** Automatic mid-stream stall detection (16s Rust idle timeout + 20s client watchdog) with clean 1-time same-model retry before deterministic priority fallback, verify-before-save credentials, startup model discovery, and local-first usage/cost tracking.
 
-### Architecture, Database & Observability
-- **Modular Settings Extraction:** Extracted `CompanionSecurityCard.tsx` and `DiagnosticsAndUsageCard.tsx` under `src/features/settings/` and centralized constants in `src-tauri/src/constants.rs` and `src/shared/constants.ts`.
-- **SQLite Versioned Migrations (`src-tauri/src/db.rs`):** Added transactional `schema_migrations` (`v1` baseline -> `v2` `companion_sessions`), `PRAGMA integrity_check` (`db_check_integrity`), and full JSON conversation export (`db_export_conversations`).
-- **Local AI Usage & Cost Tracker (`src/services/ai/usageTracker.ts`):** Added local-first daily/monthly request & estimated cost summary with zero external telemetry. Fixed model pricing regex so `gemini-*` models are not misclassified as `mini`.
-- **Redacted Diagnostics (`src-tauri/src/diagnostics.rs`):** Added UTF-8-safe rotating ring buffer (250 entries) with automatic secret redaction and one-click export in Settings.
+### Security, Privacy & Database Integrity
+- **Secure-by-Default Mobile Companion (`● LIVE`):** Opt-in built-in LAN server (`companionEnabled = false` on fresh installs) with mandatory session authentication, single-use 5-minute cryptographic QR + 6-digit pairing code (`POST /api/pair`) for iOS/Android Home Screen PWAs, revocable SHA-256 SQLite sessions (`companion_sessions`), per-IP rate limiting, 64 KiB body cap, max 16 WebSocket clients, strict `Host`/`Origin` DNS-rebinding & CSRF validation, automatic Wi-Fi network change sync, and remote Stop/Continue/Retry support.
+- **Tauri & Proxy Hardening:** Restrictive Content Security Policy, split least-privilege window capabilities (`main.json` & `overlay.json`), provider-to-host proxy allowlists with redirects disabled (`Policy::none()`), parsed `IpAddr` metadata blocking, Windows Credential Manager storage, and single-flight OAuth loopback listener.
+- **Persistence & Diagnostics:** Transactional versioned SQLite migrations (`schema_migrations` v1 -> v2), `PRAGMA integrity_check`, full JSON conversation export, and rotating redacted local diagnostics (`sunsync.log`).
 
 ### Testing, CI/CD & Packaging
-- Added **13 Rust unit/security tests** (`cargo test --lib`) and **15 Vitest frontend tests** (`npm test`).
-- Added GitHub Actions CI workflow (`.github/workflows/ci.yml`) covering TypeScript, Vitest, Companion & Desktop production builds, Rust formatting, Clippy, Rust tests, and Windows Tauri build verification.
-- Hardened `scripts/package-release.ps1` with `try/finally` portable data backup restoration, `checksums.sha256`, and `release-manifest.json`.
-- Added comprehensive engineering & security documentation suite (`SECURITY.md`, `CONTRIBUTING.md`, `docs/*`).
-
-## [1.0.0] — Initial Public Release
-- Initial SunSync desktop overlay for Windows (Tauri v2 + React 18 + TypeScript + SQLite).
-- Multi-provider AI support (Google Gemini API Key & OAuth 2.0 PKCE, OpenAI, Anthropic, OpenRouter, DeepSeek, Ollama, LM Studio) with smart model fallback and KaTeX math rendering.
-- Region screenshot capture (frozen & live modes), Windows Pen integration (`SunSyncCapture.exe`), Modern Frosted Glass & Classic themes, and LAN Mobile Companion PWA.
+- **29 Automated Tests:** 14 Rust unit/security tests (`cargo test --lib`) + 15 Vitest frontend tests (`npm test`).
+- **CI/CD & Reproducible Releases:** GitHub Actions CI workflow (`.github/workflows/ci.yml`), hardened `scripts/package-release.ps1` producing `SunSync-Portable.zip`, `SunSync-Setup.exe`, `SunSync.msi`, `checksums.sha256`, and `release-manifest.json`.

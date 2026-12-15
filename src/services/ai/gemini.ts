@@ -159,7 +159,7 @@ export class GeminiProvider implements AIProvider {
       contents: toGeminiContents(req.messages),
       generationConfig: {
         temperature: req.temperature ?? 0.4,
-        maxOutputTokens: req.maxTokens ?? 4096,
+        maxOutputTokens: req.maxTokens ?? 8192,
       },
     };
 

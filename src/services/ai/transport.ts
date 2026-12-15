@@ -122,8 +122,29 @@ export async function transportStream(
     let settled = false;
     let unlisten: (() => void) | null = null;
     let lastStatus = 200;
+    let idleWatchdog: number | null = null;
+    const STREAM_STALL_WATCHDOG_MS = 20_000;
+
+    const clearWatchdog = () => {
+      if (idleWatchdog !== null) {
+        window.clearTimeout(idleWatchdog);
+        idleWatchdog = null;
+      }
+    };
+
+    const armMidStreamWatchdog = () => {
+      clearWatchdog();
+      idleWatchdog = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        tauriApi.aiProxyCancel(requestId).catch(() => {});
+        cleanup();
+        reject(new HttpStatusError(0, 'TIMEOUT: Stream stalled'));
+      }, STREAM_STALL_WATCHDOG_MS);
+    };
 
     const cleanup = () => {
+      clearWatchdog();
       if (unlisten) {
         unlisten();
         unlisten = null;
@@ -154,7 +175,10 @@ export async function transportStream(
       .listen<StreamChunkEvent>('ai-stream-chunk', (evt) => {
         if (evt.requestId !== requestId || settled) return;
         if (evt.status) lastStatus = evt.status;
-        if (evt.chunk) onChunk(evt.chunk);
+        if (evt.chunk) {
+          armMidStreamWatchdog();
+          onChunk(evt.chunk);
+        }
         if (evt.done) {
           settled = true;
           cleanup();

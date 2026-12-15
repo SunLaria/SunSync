@@ -8,6 +8,7 @@ import {
   Lock,
   Menu,
   MessageSquare,
+  Play,
   RotateCw,
   Search,
   Sparkles,
@@ -49,7 +50,14 @@ export const CompanionApp: React.FC = () => {
   const [sessionToken, setSessionToken] = useState<string>(() => {
     return localStorage.getItem('sunsync_companion_session') || '';
   });
-  const [pairingInProgress, setPairingInProgress] = useState(false);
+  const [pairingInProgress, setPairingInProgress] = useState<boolean>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return Boolean(p.get('pair') || p.get('pin'));
+    } catch {
+      return false;
+    }
+  });
   const [pinRequired, setPinRequired] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
@@ -95,6 +103,7 @@ export const CompanionApp: React.FC = () => {
   const streamingMsgIdRef = useRef<string | null>(null);
   const lastTurnCountRef = useRef(0);
   const lastConvIdRef = useRef<string | null>(null);
+  const lastNudgedAssistantIdRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers } =
     usePenScroll(scrollRef);
@@ -120,6 +129,8 @@ export const CompanionApp: React.FC = () => {
       // ignore
     }
 
+    setPinRequired(false);
+    setPinError(null);
     setPairingInProgress(true);
     fetch('/api/pair', {
       method: 'POST',
@@ -162,8 +173,8 @@ export const CompanionApp: React.FC = () => {
         setPinRequired(true);
         setPinError(
           isHe
-            ? 'נדרש צימוד מאובטח — סרוק את קוד ה-QR מ-SunSync במחשב או הזן קוד PIN.'
-            : 'Device pairing required — scan the QR code from SunSync on PC or enter PIN.'
+            ? 'סרוק את קוד ה-QR מהמחשב, או הזן את קוד הצימוד בן 6 הספרות שמופיע בהגדרות Companion.'
+            : 'Scan the QR code from your PC, or enter the 6-digit pairing code shown in Companion Settings.'
         );
         return;
       }
@@ -284,6 +295,7 @@ export const CompanionApp: React.FC = () => {
     if (switched) {
       lastConvIdRef.current = activeId;
       lastTurnCountRef.current = userCount;
+      lastNudgedAssistantIdRef.current = null;
       const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
       const lastUserNode = userNodes[userNodes.length - 1];
       if (lastUserNode) {
@@ -295,6 +307,7 @@ export const CompanionApp: React.FC = () => {
 
     if (userCount > lastTurnCountRef.current) {
       lastTurnCountRef.current = userCount;
+      lastNudgedAssistantIdRef.current = null;
       const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
       const lastUserNode = userNodes[userNodes.length - 1];
       if (lastUserNode) {
@@ -302,9 +315,26 @@ export const CompanionApp: React.FC = () => {
       }
     } else if (userCount < lastTurnCountRef.current) {
       lastTurnCountRef.current = userCount;
+      lastNudgedAssistantIdRef.current = null;
+    }
+
+    // One-time gentle nudge to the START of the AI response when its first tokens arrive
+    if (streamingMsgId && lastNudgedAssistantIdRef.current !== streamingMsgId) {
+      const liveMsg = messages.find((m) => m.id === streamingMsgId);
+      if (liveMsg && liveMsg.content.trim().length > 0) {
+        lastNudgedAssistantIdRef.current = streamingMsgId;
+        const assistantNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="assistant"]');
+        const lastAssistantNode = assistantNodes[assistantNodes.length - 1];
+        if (lastAssistantNode) {
+          const desiredTop = Math.max(0, lastAssistantNode.offsetTop - 88);
+          if (desiredTop > el.scrollTop + 20) {
+            el.scrollTo({ top: desiredTop, behavior: 'smooth' });
+          }
+        }
+      }
     }
     updateCompanionScrollBottom();
-  }, [messages, activeId, updateCompanionScrollBottom]);
+  }, [messages, activeId, streamingMsgId, updateCompanionScrollBottom]);
 
   // Resilient WebSocket live sync connection to PC
   useEffect(() => {
@@ -448,20 +478,24 @@ export const CompanionApp: React.FC = () => {
   const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = pinInput.trim();
-    if (!cleaned) return;
+    const compact = cleaned.replace(/[\s-]+/g, '');
+    if (!compact) return;
     setPairingInProgress(true);
     setPinError(null);
     try {
+      // Accepts EITHER the 6-digit one-time pairing code shown under the QR OR a configured PIN
       const res = await fetch('/api/pair', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: cleaned }),
+        body: JSON.stringify({ pairingCode: compact, pin: cleaned }),
       });
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
         setPinError(
           errBody.error ||
-            (isHe ? 'קוד PIN שגוי או שנחסמת זמנית.' : 'Invalid PIN or temporarily rate-limited.')
+            (isHe
+              ? 'קוד צימוד או PIN שגוי / פג תוקף — בדוק את הקוד ב-SunSync במחשב.'
+              : 'Invalid or expired pairing code / PIN — check the code in SunSync on PC.')
         );
         return;
       }
@@ -515,6 +549,14 @@ export const CompanionApp: React.FC = () => {
     });
   };
 
+  const handleStopStreaming = async () => {
+    if (!connected || !streamingMsgId) return;
+    await fetch('/api/stop', {
+      method: 'POST',
+      headers: { ...authHeaders() },
+    }).catch(() => {});
+  };
+
   if (pinRequired) {
     return (
       <div
@@ -529,19 +571,21 @@ export const CompanionApp: React.FC = () => {
             <Lock className="h-5 w-5" />
             <h1 className="text-base font-semibold text-white">SunSync Companion</h1>
           </div>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs leading-relaxed text-slate-400">
             {isHe
-              ? 'הזן את קוד ה-PIN שהגדרת במחשב כדי לצפות בשיחות המסונכרנות.'
-              : 'Enter the PIN configured on your PC to view synced chats.'}
+              ? 'לצימוד חד-פעמי: סרוק את קוד ה-QR בהגדרות Companion במחשב, או הזן כאן את קוד הצימוד בן 6 הספרות (או קוד PIN אם הגדרת).'
+              : 'One-time pairing: scan the QR code in SunSync Companion settings on your PC, or enter the 6-digit pairing code (or PIN) shown there.'}
           </p>
           <input
-            type="password"
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
             dir="ltr"
             autoFocus
             value={pinInput}
             onChange={(e) => setPinInput(e.target.value)}
-            placeholder="PIN..."
-            className="w-full rounded-xl border border-white/10 bg-[#0d0f14] px-3 py-2.5 text-center text-sm tracking-widest text-white focus:border-indigo-500 focus:outline-none"
+            placeholder="123 456"
+            className="w-full rounded-xl border border-white/10 bg-[#0d0f14] px-3 py-2.5 text-center font-mono text-base tracking-[0.25em] text-white focus:border-indigo-500 focus:outline-none"
           />
           {pinError && <div className="text-xs text-rose-400">{pinError}</div>}
           <button
@@ -923,8 +967,32 @@ export const CompanionApp: React.FC = () => {
                           : 'w-full px-0.5 py-1 text-slate-100'
                       }
                     >
-                      <MarkdownRenderer content={msg.content || '...'} />
-                      {isLive && (
+                      {msg.content ? (
+                        <MarkdownRenderer content={msg.content} />
+                      ) : isLive ? (
+                        <div className="flex items-center gap-2 py-1 text-xs text-slate-400">
+                          <span className="inline-flex gap-1">
+                            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:-0.25s]" />
+                            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400 [animation-delay:-0.12s]" />
+                            <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-indigo-400" />
+                          </span>
+                          <span>{isHe ? 'חושב...' : 'Thinking...'}</span>
+                          <button
+                            type="button"
+                            onClick={handleStopStreaming}
+                            className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-white/15 bg-white/[0.06] text-slate-400 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-rose-300"
+                            title={isHe ? 'בטל חשיבה' : 'Cancel thinking'}
+                            aria-label={isHe ? 'בטל חשיבה' : 'Cancel thinking'}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="py-1 text-xs italic text-slate-500">
+                          {isHe ? 'בוטל' : 'Cancelled'}
+                        </div>
+                      )}
+                      {isLive && msg.content && (
                         <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-indigo-400" />
                       )}
                     </div>
@@ -939,11 +1007,11 @@ export const CompanionApp: React.FC = () => {
                           : 'w-full justify-between border-b border-white/[0.07] pb-3.5'
                       }`}
                     >
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(msg.id, msg.content)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-slate-300 transition hover:border-indigo-400/40 hover:bg-white/[0.09] hover:text-white"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-slate-300 transition hover:border-indigo-400/40 hover:bg-white/[0.09] hover:text-white"
                         >
                           {copiedMsgId === msg.id ? (
                             <>
@@ -965,10 +1033,33 @@ export const CompanionApp: React.FC = () => {
                             type="button"
                             disabled={!connected || Boolean(streamingMsgId)}
                             onClick={() => handleRegenerateMessage(msg.id)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-slate-300 transition hover:border-indigo-400/40 hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-slate-300 transition hover:border-indigo-400/40 hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
                           >
                             <RotateCw className="h-3.5 w-3.5" />
-                            <span>{isHe ? 'ניסיון חוזר' : 'Retry'}</span>
+                            <span>{isHe ? 'חוזר' : 'Retry'}</span>
+                          </button>
+                        )}
+
+                        {!isUser && messages[messages.length - 1]?.id === msg.id && (
+                          <button
+                            type="button"
+                            disabled={!connected || Boolean(streamingMsgId) || sendingFollowUp}
+                            onClick={() => {
+                              if (!activeId) return;
+                              const prompt = isHe
+                                ? 'המשך בדיוק מהנקודה שבה הפסקת, בלי לחזור על מה שכבר כתבת.'
+                                : 'Continue right from where you stopped, without repeating what you already wrote.';
+                              setSendingFollowUp(true);
+                              fetch(`/api/conversations/${encodeURIComponent(activeId)}/followup`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', ...authHeaders() },
+                                body: JSON.stringify({ prompt }),
+                              }).finally(() => setSendingFollowUp(false));
+                            }}
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-400/30 bg-indigo-500/12 px-2 py-1 text-indigo-300 transition hover:border-indigo-400/50 hover:bg-indigo-500/20 hover:text-white disabled:opacity-40"
+                          >
+                            <Play className="h-3 w-3 fill-current" />
+                            <span>{isHe ? 'המשך' : 'Continue'}</span>
                           </button>
                         )}
                       </div>

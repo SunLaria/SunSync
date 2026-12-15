@@ -8,7 +8,9 @@ import {
   FileCode2,
   FileText,
   FolderGit2,
+  Mic,
   Paperclip,
+  Play,
   RotateCw,
   Sparkles,
   Square,
@@ -91,6 +93,45 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
 
   const [input, setInput] = useState('');
   const [pendingTextFiles, setPendingTextFiles] = useState<PendingTextFile[]>([]);
+  const [kbLang, setKbLang] = useState<{ code: string; label: string }>({
+    code: settings.language,
+    label: settings.language === 'he' ? 'עב' : 'EN',
+  });
+  const [composerFocused, setComposerFocused] = useState(false);
+
+  const syncKeyboardLanguage = () => {
+    tauriApi
+      .getKeyboardLanguage()
+      .then((info) => setKbLang(info))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    syncKeyboardLanguage();
+  }, []);
+
+  // Poll OS keyboard language lightly ONLY while typing in the chat box so Alt+Shift / Win+Space updates live
+  useEffect(() => {
+    if (!composerFocused) return;
+    syncKeyboardLanguage();
+    const timer = window.setInterval(syncKeyboardLanguage, 550);
+    return () => window.clearInterval(timer);
+  }, [composerFocused]);
+
+  const handleCycleKeyboardLang = async () => {
+    onUserActivity();
+    await tauriApi.activateMainPanelForInput().catch(() => {});
+    textareaRef.current?.focus();
+    const next = await tauriApi.cycleKeyboardLanguage().catch(() => null);
+    if (next) setKbLang(next);
+    window.setTimeout(syncKeyboardLanguage, 120);
+  };
+
+  const handleStartVoiceTyping = async () => {
+    onUserActivity();
+    textareaRef.current?.focus();
+    await tauriApi.startWindowsVoiceTyping().catch(() => {});
+  };
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [zoomToast, setZoomToast] = useState<number | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
@@ -98,8 +139,10 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
 
   const zoomTimerRef = useRef<number | null>(null);
   const dragDepthRef = useRef(0);
+  const internalDragRef = useRef(false);
   const lastTurnCountRef = useRef(0);
   const lastConvIdRef = useRef<string | null>(null);
+  const lastNudgedAssistantIdRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -172,6 +215,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
     if (switchedConv) {
       lastConvIdRef.current = activeConversationId;
       lastTurnCountRef.current = userCount;
+      lastNudgedAssistantIdRef.current = null;
       // When opening a chat from History, scroll gently to the start of the latest question/answer
       const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
       const lastUserNode = userNodes[userNodes.length - 1];
@@ -184,6 +228,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
 
     if (userCount > lastTurnCountRef.current) {
       lastTurnCountRef.current = userCount;
+      lastNudgedAssistantIdRef.current = null;
       const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
       const lastUserNode = userNodes[userNodes.length - 1];
       if (lastUserNode) {
@@ -191,10 +236,28 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
       }
     } else if (userCount < lastTurnCountRef.current) {
       lastTurnCountRef.current = userCount;
+      lastNudgedAssistantIdRef.current = null;
+    }
+
+    // One-time gentle nudge to the START of the AI response the moment its first tokens appear,
+    // so you clearly see the answer beginning even after a tall screenshot — without ever dragging you down later!
+    if (streamingMessageId && lastNudgedAssistantIdRef.current !== streamingMessageId) {
+      const liveMsg = messages.find((m) => m.id === streamingMessageId);
+      if (liveMsg && liveMsg.content.trim().length > 0) {
+        lastNudgedAssistantIdRef.current = streamingMessageId;
+        const assistantNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="assistant"]');
+        const lastAssistantNode = assistantNodes[assistantNodes.length - 1];
+        if (lastAssistantNode) {
+          const desiredTop = Math.max(0, lastAssistantNode.offsetTop - 88);
+          if (desiredTop > el.scrollTop + 20) {
+            el.scrollTo({ top: desiredTop, behavior: 'smooth' });
+          }
+        }
+      }
     }
 
     updateScrollBottomPill();
-  }, [messages, activeConversationId]);
+  }, [messages, activeConversationId, streamingMessageId]);
 
   useEffect(() => {
     if (focusInputTrigger > 0) {
@@ -207,7 +270,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
     const ta = textareaRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
-    ta.style.height = `${Math.min(132, Math.max(36, ta.scrollHeight))}px`;
+    ta.style.height = `${Math.min(132, Math.max(32, ta.scrollHeight))}px`;
   }, [input]);
 
   const handleCopyMessage = (msgId: string, content: string) => {
@@ -295,7 +358,26 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
     setTimeout(() => textareaRef.current?.focus(), 40);
   };
 
+  const isExternalFileDrag = (e: React.DragEvent) => {
+    if (internalDragRef.current) return false;
+    const types = Array.from(e.dataTransfer?.types ?? []);
+    return types.includes('Files');
+  };
+
+  const handleDragStart = () => {
+    internalDragRef.current = true;
+    dragDepthRef.current = 0;
+    setIsDraggingOver(false);
+  };
+
+  const handleDragEnd = () => {
+    internalDragRef.current = false;
+    dragDepthRef.current = 0;
+    setIsDraggingOver(false);
+  };
+
   const handleDragEnter = (e: React.DragEvent) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     dragDepthRef.current += 1;
@@ -304,12 +386,14 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   };
 
   const handleDragOver = (e: React.DragEvent) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
+    if (!isExternalFileDrag(e)) return;
     e.preventDefault();
     e.stopPropagation();
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
@@ -317,22 +401,28 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   };
 
   const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+    const wasInternal = internalDragRef.current;
+    internalDragRef.current = false;
     dragDepthRef.current = 0;
     setIsDraggingOver(false);
-    onUserActivity();
 
+    if (wasInternal) return;
     const dt = e.dataTransfer;
     if (!dt) return;
 
     if (dt.files && dt.files.length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      onUserActivity();
       await ingestFiles(dt.files);
       return;
     }
 
     const droppedText = dt.getData('text/plain') || dt.getData('text/uri-list');
     if (droppedText && droppedText.trim()) {
+      e.preventDefault();
+      e.stopPropagation();
+      onUserActivity();
       setInput((prev) => (prev ? `${prev}\n${droppedText.trim()}` : droppedText.trim()));
       setTimeout(() => textareaRef.current?.focus(), 40);
     }
@@ -396,6 +486,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   const activeConversation = conversations.find((c) => c.id === activeConversationId) ?? null;
   const lastMessage = messages[messages.length - 1];
   const showFollowUpChips =
+    settings.showFollowUpChips !== false &&
     !isStreaming &&
     lastMessage &&
     lastMessage.role === 'assistant' &&
@@ -404,6 +495,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   return (
     <div
       dir={t.dir}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -657,7 +750,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                   >
                     {msg.content ? (
                       <MarkdownRenderer content={msg.content} />
-                    ) : (
+                    ) : isThisStreaming ? (
                       <div className="flex items-center gap-2 py-1 text-xs text-ink-secondary">
                         <span className="inline-flex gap-1">
                           <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent [animation-delay:-0.25s]" />
@@ -665,6 +758,19 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                           <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-accent" />
                         </span>
                         <span>{t.chat.thinking}</span>
+                        <button
+                          type="button"
+                          onClick={stopStreaming}
+                          className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-black/10 bg-black/[0.04] text-ink-muted transition hover:border-rose-400/50 hover:bg-rose-500/15 hover:text-rose-400 dark:border-white/10 dark:bg-white/[0.06]"
+                          title={isHe ? 'בטל חשיבה' : 'Cancel thinking'}
+                          aria-label={isHe ? 'בטל חשיבה' : 'Cancel thinking'}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="py-1 text-xs italic text-ink-muted">
+                        {isHe ? 'בוטל' : 'Cancelled'}
                       </div>
                     )}
 
@@ -761,11 +867,11 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                         : 'w-full justify-between border-b border-black/[0.06] pb-3 dark:border-white/[0.06]'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => handleCopyMessage(msg.id, msg.content)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 bg-black/[0.03] px-2.5 py-1 text-ink-secondary transition hover:border-indigo-400/40 hover:bg-black/[0.06] hover:text-ink dark:border-white/[0.1] dark:bg-white/[0.04] dark:hover:bg-white/[0.09]"
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-black/10 bg-black/[0.03] px-2 py-1 text-ink-secondary transition hover:border-indigo-400/40 hover:bg-black/[0.06] hover:text-ink dark:border-white/[0.1] dark:bg-white/[0.04] dark:hover:bg-white/[0.09]"
                         title={isHe ? 'העתק הודעה' : 'Copy message'}
                       >
                         {isCopied ? (
@@ -786,11 +892,30 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                           type="button"
                           disabled={isStreaming}
                           onClick={() => regenerateResponse(msg.id)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-black/10 bg-black/[0.03] px-2.5 py-1 text-ink-secondary transition hover:border-indigo-400/40 hover:bg-black/[0.06] hover:text-ink disabled:opacity-40 dark:border-white/[0.1] dark:bg-white/[0.04] dark:hover:bg-white/[0.09]"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-black/10 bg-black/[0.03] px-2 py-1 text-ink-secondary transition hover:border-indigo-400/40 hover:bg-black/[0.06] hover:text-ink disabled:opacity-40 dark:border-white/[0.1] dark:bg-white/[0.04] dark:hover:bg-white/[0.09]"
                           title={isHe ? 'צור תשובה מחדש (במודל הפעיל)' : 'Regenerate response'}
                         >
                           <RotateCw className="h-3.5 w-3.5" />
-                          <span>{isHe ? 'ניסיון חוזר' : 'Retry'}</span>
+                          <span>{isHe ? 'חוזר' : 'Retry'}</span>
+                        </button>
+                      )}
+
+                      {!isUser && messages[messages.length - 1]?.id === msg.id && (
+                        <button
+                          type="button"
+                          disabled={isStreaming}
+                          onClick={() =>
+                            sendMessage(
+                              isHe
+                                ? 'המשך בדיוק מהנקודה שבה הפסקת, בלי לחזור על מה שכבר כתבת.'
+                                : 'Continue right from where you stopped, without repeating what you already wrote.'
+                            )
+                          }
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-400/25 bg-indigo-500/[0.08] px-2 py-1 text-indigo-500 transition hover:border-indigo-400/50 hover:bg-indigo-500/15 disabled:opacity-40 dark:text-indigo-300"
+                          title={isHe ? 'המשך את התשובה מהנקודה שבה הפסיקה' : 'Continue response'}
+                        >
+                          <Play className="h-3 w-3 fill-current" />
+                          <span>{isHe ? 'המשך' : 'Continue'}</span>
                         </button>
                       )}
                     </div>
@@ -901,7 +1026,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
         onSubmit={handleSubmit}
         className="shrink-0 border-t border-black/[0.06] bg-black/[0.015] p-2.5 dark:border-white/[0.07] dark:bg-white/[0.02]"
       >
-        <div className="flex items-end gap-1.5 rounded-xl border border-black/12 bg-white/80 p-1.5 shadow-inner transition focus-within:border-indigo-400/60 focus-within:ring-2 focus-within:ring-indigo-500/20 dark:border-white/[0.12] dark:bg-white/[0.05]">
+        <div className="flex items-end gap-1 rounded-xl border border-black/12 bg-white/80 p-1.5 shadow-inner transition focus-within:border-indigo-400/60 focus-within:ring-2 focus-within:ring-indigo-500/20 dark:border-white/[0.12] dark:bg-white/[0.05]">
           <input
             ref={fileInputRef}
             type="file"
@@ -909,16 +1034,45 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
             className="hidden"
             onChange={handleFileUpload}
           />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-secondary transition hover:bg-black/5 hover:text-ink dark:hover:bg-white/10"
-            title={
-              isHe ? 'צרף קובץ / תמונה (או גרור לכאן)' : 'Attach file / image (or drag & drop)'
-            }
-          >
-            <Paperclip className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex h-8 w-7 items-center justify-center rounded-lg text-ink-secondary transition hover:bg-black/5 hover:text-ink dark:hover:bg-white/10"
+              title={
+                isHe ? 'צרף קובץ / תמונה (או גרור לכאן)' : 'Attach file / image (or drag & drop)'
+              }
+            >
+              <Paperclip className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleStartVoiceTyping}
+              className="flex h-8 w-7 items-center justify-center rounded-lg text-ink-secondary transition hover:bg-black/5 hover:text-accent dark:hover:bg-white/10"
+              title={
+                isHe
+                  ? 'הקלדה קולית של Windows (Win + H)'
+                  : 'Windows Voice Typing (Win + H)'
+              }
+            >
+              <Mic className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleCycleKeyboardLang}
+              className="flex h-8 w-7 items-center justify-center rounded-lg text-[11.5px] font-semibold tracking-tight text-ink-secondary transition hover:bg-black/5 hover:text-accent dark:hover:bg-white/10"
+              title={
+                isHe
+                  ? `שפת מקלדת פעילה: ${kbLang.label} — לחץ להחלפת שפה`
+                  : `Active keyboard language: ${kbLang.label} — click to switch`
+              }
+            >
+              {kbLang.label}
+            </button>
+          </div>
 
           <textarea
             ref={textareaRef}
@@ -929,22 +1083,32 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
               setInput(e.target.value);
               onUserActivity();
             }}
-            onKeyDown={handleKeyDown}
+            onKeyDown={(e) => {
+              if (e.altKey || e.metaKey) {
+                window.setTimeout(syncKeyboardLanguage, 90);
+              }
+              handleKeyDown(e);
+            }}
             onPaste={handlePaste}
             onFocus={() => {
+              setComposerFocused(true);
               onInputFocusChange(true);
               onUserActivity();
+              syncKeyboardLanguage();
             }}
-            onBlur={() => onInputFocusChange(false)}
+            onBlur={() => {
+              setComposerFocused(false);
+              onInputFocusChange(false);
+            }}
             placeholder={t.chat.inputPlaceholder}
-            className="max-h-32 min-h-[36px] flex-1 resize-none bg-transparent px-1 py-1.5 text-[13px] leading-snug text-ink placeholder:text-ink-muted focus:outline-none"
+            className="max-h-32 min-h-[32px] flex-1 resize-none bg-transparent px-1 py-[5px] text-[13px] leading-[22px] text-ink placeholder:text-ink-muted focus:outline-none"
           />
 
           {isStreaming ? (
             <button
               type="button"
               onClick={stopStreaming}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-500 text-white transition hover:bg-rose-600"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-500 text-white transition hover:bg-rose-600"
               title={t.chat.stopBtn}
             >
               <Square className="h-3.5 w-3.5 fill-current" />
@@ -955,7 +1119,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
               disabled={
                 !input.trim() && pendingAttachments.length === 0 && pendingTextFiles.length === 0
               }
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent text-white transition hover:bg-accent-hover disabled:opacity-40"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-white transition hover:bg-accent-hover disabled:opacity-40"
               title={t.chat.sendBtn}
             >
               <ArrowUp className="h-4 w-4" />

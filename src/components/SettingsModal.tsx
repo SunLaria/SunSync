@@ -534,7 +534,7 @@ export const SettingsModal: React.FC = () => {
     badge?: boolean;
   }> = [
     { id: 'providers', label: s.tabs.providers, icon: Sparkles },
-    { id: 'companion', label: s.tabs.companion, icon: Smartphone },
+    { id: 'companion', label: s.tabs.companion, shortLabel: isHe ? undefined : 'Mobile', icon: Smartphone },
     { id: 'capture', label: s.tabs.capture, shortLabel: isHe ? 'לכידה' : 'Capture', icon: Camera },
     ...(penDetected
       ? [{ id: 'pen' as const, label: isHe ? 'עט' : 'Pen', icon: PenTool, badge: true }]
@@ -706,7 +706,6 @@ export const SettingsModal: React.FC = () => {
           const Icon = item.icon;
           const active = tab === item.id;
           const isGeneral = item.id === 'general';
-          const isCapture = item.id === 'capture';
           return (
             <button
               key={item.id}
@@ -730,10 +729,10 @@ export const SettingsModal: React.FC = () => {
                   <span className="min-[520px]:hidden">{item.shortLabel}</span>
                   <span className="hidden min-[520px]:inline">{item.label}</span>
                 </span>
-              ) : isCapture && item.shortLabel ? (
+              ) : item.shortLabel ? (
                 <span className="truncate">
-                  <span className="min-[490px]:hidden">{item.shortLabel}</span>
-                  <span className="hidden min-[490px]:inline">{item.label}</span>
+                  <span className="min-[500px]:hidden">{item.shortLabel}</span>
+                  <span className="hidden min-[500px]:inline">{item.label}</span>
                 </span>
               ) : (
                 <span className="truncate">{item.label}</span>
@@ -1886,7 +1885,7 @@ export const SettingsModal: React.FC = () => {
                   <div className="font-semibold text-ink">{s.dockTitle}</div>
                   <div className="text-[11px] text-ink-secondary">{s.dockDesc}</div>
                 </div>
-                <div className="flex shrink-0 rounded-xl bg-surface p-0.5">
+                <div dir="ltr" className="flex shrink-0 rounded-xl bg-surface p-0.5">
                   {(
                     [
                       { id: 'left', label: s.dockLeft },
@@ -1908,6 +1907,25 @@ export const SettingsModal: React.FC = () => {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              {/* Follow-up Quick Suggestion Chips */}
+              <div className="flex items-center justify-between gap-3 border-t border-black/10 pt-3 dark:border-white/[0.08]">
+                <div>
+                  <div className="font-semibold text-ink">
+                    {isHe ? 'כפתורי שאלות המשך מהירות' : 'Quick Follow-Up Suggestions'}
+                  </div>
+                  <div className="text-[11px] text-ink-secondary">
+                    {isHe
+                      ? 'הצג הצעות לחיצות מתחת לתשובה (כמו "תן דוגמה מספרית", "קצר יותר").'
+                      : 'Show clickable follow-up chips below answers (e.g. "Numerical example", "Shorter").'}
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={settings.showFollowUpChips !== false}
+                  onChange={(v) => updateSettings({ showFollowUpChips: v })}
+                  ariaLabel={isHe ? 'כפתורי שאלות המשך מהירות' : 'Quick Follow-Up Suggestions'}
+                />
               </div>
 
               {/* Auto-Hide */}

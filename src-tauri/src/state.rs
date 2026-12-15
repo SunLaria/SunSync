@@ -46,6 +46,8 @@ pub enum CompanionBroadcastEvent {
 #[derive(Debug, Clone)]
 pub struct PendingPairingCode {
     pub code: String,
+    /// Human-typeable 6-digit single-use code (ideal for iOS Home Screen PWAs that can't scan QR directly).
+    pub short_code: String,
     pub expires_at: i64,
 }
 

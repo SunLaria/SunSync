@@ -150,11 +150,24 @@ mod floating_hud {
             return;
         }
         unsafe {
+            // CRITICAL: Only hand foreground back if OUR OWN process currently holds foreground!
+            // If another app or popup/dropdown window currently has foreground, touching SetForegroundWindow
+            // would steal focus from that popup and unexpectedly close/dismiss it!
+            let cur_fg = GetForegroundWindow();
+            if cur_fg.0.is_null() {
+                return;
+            }
+            let mut cur_pid: u32 = 0;
+            GetWindowThreadProcessId(cur_fg, Some(&mut cur_pid));
+            if cur_pid != std::process::id() {
+                return;
+            }
+
             let target = HWND(raw as *mut _);
             if !IsWindow(target).as_bool() || IsIconic(target).as_bool() {
                 return;
             }
-            if GetForegroundWindow().0 != target.0 {
+            if cur_fg.0 != target.0 {
                 let _ = SetForegroundWindow(target);
             }
         }
@@ -289,13 +302,29 @@ mod floating_hud {
         };
         let res = CallWindowProcW(orig_fn, hwnd, msg, wparam, lparam);
 
-        // If WebView2's child Chromium process triggered activation despite WS_EX_NOACTIVATE,
-        // bounce focus right back on the next UI tick while keeping our HUD strictly on top!
-        if msg == WM_ACTIVATE
-            && (wparam.0 & 0xFFFF) != 0
-            && noact_flag.load(Ordering::Acquire)
-        {
-            let _ = PostMessageW(hwnd, WM_APP_BOUNCE_FOCUS, WPARAM(0), LPARAM(0));
+        // Track activation transitions so SunSync NEVER steals focus from or closes popups/windows underneath:
+        // 1. On WA_ACTIVE: always record `lparam` (the exact deactivated external HWND) so LAST_EXTERNAL_FG is never stale.
+        //    If in non-activating HUD mode, bounce focus right back to that exact HWND on the next tick.
+        // 2. On WA_INACTIVE: immediately re-arm non-activating HUD mode (without touching foreground!) so
+        //    clicking X / scrolling later never steals focus from whatever popup/window the user switched to.
+        if msg == WM_ACTIVATE {
+            let active_state = wparam.0 & 0xFFFF;
+            if active_state != 0 {
+                let prev_hwnd = HWND(lparam.0 as *mut _);
+                if !prev_hwnd.0.is_null() && IsWindow(prev_hwnd).as_bool() {
+                    let mut prev_pid: u32 = 0;
+                    GetWindowThreadProcessId(prev_hwnd, Some(&mut prev_pid));
+                    if prev_pid != 0 && prev_pid != std::process::id() {
+                        LAST_EXTERNAL_FG.store(prev_hwnd.0 as isize, Ordering::Release);
+                    }
+                }
+                if noact_flag.load(Ordering::Acquire) {
+                    let _ = PostMessageW(hwnd, WM_APP_BOUNCE_FOCUS, WPARAM(0), LPARAM(0));
+                }
+            } else if !noact_flag.load(Ordering::Acquire) {
+                noact_flag.store(true, Ordering::Release);
+                apply_hud_exstyle(hwnd, true);
+            }
         }
 
         res
@@ -352,6 +381,8 @@ pub fn remember_external_foreground() {
 }
 
 /// Hides the capture overlay synchronously via Win32 `SW_HIDE` (keeping WebView2 hot).
+/// Never forces `SetForegroundWindow` onto a potentially stale window — Windows natively preserves
+/// whatever window or popup is currently active underneath.
 pub fn hide_overlay_cleanly(window: &WebviewWindow) {
     #[cfg(windows)]
     {
@@ -359,7 +390,6 @@ pub fn hide_overlay_cleanly(window: &WebviewWindow) {
         if let Ok(raw_hwnd) = window.hwnd() {
             floating_hud::hide_hwnd(HWND(raw_hwnd.0));
         }
-        floating_hud::restore_last_external_foreground();
     }
     #[cfg(not(windows))]
     {
@@ -368,6 +398,9 @@ pub fn hide_overlay_cleanly(window: &WebviewWindow) {
 }
 
 /// Hides the main floating HUD cleanly via Win32 `SW_HIDE` and re-arms non-activating mode.
+/// Intentionally does NOT call `SetForegroundWindow(LAST_EXTERNAL_FG)` — Windows natively keeps focus
+/// on the exact window/popup underneath (or hands it to the top Z-order window if SunSync was focused),
+/// preventing stale focus-stealing that would close popups or bury the active window.
 pub fn hide_main_panel_cleanly(window: &WebviewWindow) {
     #[cfg(windows)]
     {
@@ -380,7 +413,6 @@ pub fn hide_main_panel_cleanly(window: &WebviewWindow) {
             floating_hud::hide_hwnd(hwnd);
             floating_hud::apply_hud_exstyle(hwnd, true);
         }
-        floating_hud::restore_last_external_foreground();
         crate::diagnostics::record("info", "window", "hide_main_panel HUD");
     }
     #[cfg(not(windows))]
@@ -669,6 +701,212 @@ pub fn restore_saved_window_bounds(window: &WebviewWindow, bounds: SavedWindowBo
     let _ = window.set_position(PhysicalPosition::new(bounds.x, bounds.y));
     let _ = window.set_size(PhysicalSize::new(bounds.width, bounds.height));
     true
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyboardLanguageInfo {
+    pub code: String,
+    pub label: String,
+}
+
+#[cfg(windows)]
+fn lang_info_from_hkl(hkl_raw: isize) -> KeyboardLanguageInfo {
+    let lang_id = (hkl_raw as usize) & 0xFFFF;
+    let primary = lang_id & 0x03FF;
+    match primary {
+        0x0D => KeyboardLanguageInfo {
+            code: "he".to_string(),
+            label: "עב".to_string(),
+        },
+        0x09 => KeyboardLanguageInfo {
+            code: "en".to_string(),
+            label: "EN".to_string(),
+        },
+        0x01 => KeyboardLanguageInfo {
+            code: "ar".to_string(),
+            label: "AR".to_string(),
+        },
+        0x19 => KeyboardLanguageInfo {
+            code: "ru".to_string(),
+            label: "RU".to_string(),
+        },
+        0x0C => KeyboardLanguageInfo {
+            code: "fr".to_string(),
+            label: "FR".to_string(),
+        },
+        0x0A => KeyboardLanguageInfo {
+            code: "es".to_string(),
+            label: "ES".to_string(),
+        },
+        0x07 => KeyboardLanguageInfo {
+            code: "de".to_string(),
+            label: "DE".to_string(),
+        },
+        _ => KeyboardLanguageInfo {
+            code: format!("{lang_id:04x}"),
+            label: "KB".to_string(),
+        },
+    }
+}
+
+/// Reads the live Windows keyboard input language (Hebrew `עב`, English `EN`, etc.)
+/// for the currently focused HWND (including cross-process WebView2 child HWNDs).
+pub fn get_active_keyboard_language() -> KeyboardLanguageInfo {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO,
+        };
+
+        unsafe {
+            let mut gui = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            let target_hwnd = if GetGUIThreadInfo(0, &mut gui).is_ok() && !gui.hwndFocus.0.is_null() {
+                gui.hwndFocus
+            } else {
+                GetForegroundWindow()
+            };
+            let tid = if !target_hwnd.0.is_null() {
+                GetWindowThreadProcessId(target_hwnd, None)
+            } else {
+                0
+            };
+            let hkl = GetKeyboardLayout(tid);
+            lang_info_from_hkl(hkl.0 as isize)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        KeyboardLanguageInfo {
+            code: "en".to_string(),
+            label: "EN".to_string(),
+        }
+    }
+}
+
+/// Cycles to the next installed Windows keyboard layout silently (no OS flyout banner over fullscreen!)
+/// and returns the updated language indicator.
+pub fn cycle_keyboard_language(window: &WebviewWindow) -> KeyboardLanguageInfo {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutList, HKL,
+            KLF_SETFORPROCESS,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, PostMessageW,
+            GUITHREADINFO, WM_INPUTLANGCHANGEREQUEST,
+        };
+
+        unsafe {
+            let mut gui = GUITHREADINFO {
+                cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                ..Default::default()
+            };
+            let focused_hwnd = if GetGUIThreadInfo(0, &mut gui).is_ok() && !gui.hwndFocus.0.is_null() {
+                gui.hwndFocus
+            } else {
+                GetForegroundWindow()
+            };
+            let tid = if !focused_hwnd.0.is_null() {
+                GetWindowThreadProcessId(focused_hwnd, None)
+            } else {
+                0
+            };
+            let cur_hkl = GetKeyboardLayout(tid);
+
+            let count = GetKeyboardLayoutList(None);
+            if count <= 1 {
+                return lang_info_from_hkl(cur_hkl.0 as isize);
+            }
+            let mut list: Vec<HKL> = vec![HKL::default(); count as usize];
+            let actual = GetKeyboardLayoutList(Some(&mut list)) as usize;
+            if actual <= 1 {
+                return lang_info_from_hkl(cur_hkl.0 as isize);
+            }
+
+            let cur_idx = list[..actual]
+                .iter()
+                .position(|h| h.0 == cur_hkl.0)
+                .unwrap_or(0);
+            let next_hkl = list[(cur_idx + 1) % actual];
+
+            let _ = ActivateKeyboardLayout(next_hkl, KLF_SETFORPROCESS);
+            if !focused_hwnd.0.is_null() {
+                let _ = PostMessageW(
+                    focused_hwnd,
+                    WM_INPUTLANGCHANGEREQUEST,
+                    WPARAM(0),
+                    LPARAM(next_hkl.0 as isize),
+                );
+            }
+            if let Ok(raw_hwnd) = window.hwnd() {
+                let main_hwnd = HWND(raw_hwnd.0);
+                if main_hwnd.0 != focused_hwnd.0 {
+                    let _ = PostMessageW(
+                        main_hwnd,
+                        WM_INPUTLANGCHANGEREQUEST,
+                        WPARAM(0),
+                        LPARAM(next_hkl.0 as isize),
+                    );
+                }
+            }
+            lang_info_from_hkl(next_hkl.0 as isize)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        KeyboardLanguageInfo {
+            code: "en".to_string(),
+            label: "EN".to_string(),
+        }
+    }
+}
+
+/// Triggers native Windows 10/11 neural Voice Typing (`Win + H`) directly into the focused chat textarea.
+pub fn send_windows_voice_typing_shortcut() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_H, VK_LWIN,
+        };
+
+        let make_key = |vk, flags| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+
+        let inputs = [
+            make_key(VK_LWIN, Default::default()),
+            make_key(VK_H, Default::default()),
+            make_key(VK_H, KEYEVENTF_KEYUP),
+            make_key(VK_LWIN, KEYEVENTF_KEYUP),
+        ];
+
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent == 0 {
+            return Err("Failed sending Win+H shortcut for Windows Voice Typing".to_string());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Windows Voice Typing is only available on Windows".to_string())
+    }
 }
 
 /// Starts a rock-solid native Win32 8-directional window resize directly via

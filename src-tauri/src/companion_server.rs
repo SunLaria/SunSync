@@ -55,6 +55,8 @@ pub struct CompanionStatus {
     pub url: String,
     /// Short-lived single-use QR pairing URL (`/?pair=<code>`) — expires in 5 min & burned on first scan
     pub pairing_url: String,
+    /// Short-lived 6-digit single-use code for manual entry (e.g., iOS Home Screen PWA)
+    pub pairing_code: Option<String>,
     pub pairing_expires_at: Option<i64>,
     pub connected_clients: usize,
     pub paired_devices_count: usize,
@@ -126,11 +128,20 @@ fn generate_crypto_token(byte_len: usize) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Generates a fresh cryptographically random, short-lived, single-use pairing code.
+/// Generates a fresh cryptographically random, short-lived, single-use pairing code
+/// (both full-entropy QR token and a 6-digit human-typeable code for iOS Home Screen PWAs).
 pub fn mint_pairing_code(runtime: &CompanionRuntime) -> PendingPairingCode {
     let code = generate_crypto_token(18);
+    let mut num_bytes = [0u8; 4];
+    rand::thread_rng().fill_bytes(&mut num_bytes);
+    let short_num = u32::from_le_bytes(num_bytes) % 1_000_000;
+    let short_code = format!("{short_num:06}");
     let expires_at = Utc::now().timestamp_millis() + COMPANION_PAIRING_TTL_SECS * 1000;
-    let pending = PendingPairingCode { code, expires_at };
+    let pending = PendingPairingCode {
+        code,
+        short_code,
+        expires_at,
+    };
     *runtime
         .pairing_code
         .lock()
@@ -155,15 +166,22 @@ fn ensure_pairing_code(runtime: &CompanionRuntime) -> PendingPairingCode {
     mint_pairing_code(runtime)
 }
 
-/// Consumes a single-use pairing code if it matches and has not expired.
+/// Consumes a single-use pairing code (either full QR token or 6-digit manual code) if valid and unexpired.
 fn consume_pairing_code(runtime: &CompanionRuntime, candidate: &str) -> bool {
     let now = Utc::now().timestamp_millis();
+    let trimmed = candidate.trim();
+    let compact: String = trimmed
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
     let mut guard = runtime
         .pairing_code
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     if let Some(pending) = guard.as_ref() {
-        if pending.expires_at > now && constant_time_eq(candidate.trim(), &pending.code) {
+        let matches_qr = constant_time_eq(trimmed, &pending.code);
+        let matches_short = !compact.is_empty() && constant_time_eq(&compact, &pending.short_code);
+        if pending.expires_at > now && (matches_qr || matches_short) {
             *guard = None; // Single-use: burn immediately!
             return true;
         }
@@ -324,14 +342,18 @@ pub fn get_status(runtime: &CompanionRuntime, db: Option<&Database>) -> Companio
 
     let lan_ip = detect_lan_ip();
     let base_url = format!("http://{lan_ip}:{port}");
-    let (pairing_url, pairing_expires_at) = if running {
+    let (pairing_url, pairing_code, pairing_expires_at) = if running {
         let pending = ensure_pairing_code(runtime);
         let mut u = url::Url::parse(&format!("{base_url}/"))
             .unwrap_or_else(|_| url::Url::parse("http://127.0.0.1/").unwrap());
         u.query_pairs_mut().append_pair("pair", &pending.code);
-        (u.to_string(), Some(pending.expires_at))
+        (
+            u.to_string(),
+            Some(pending.short_code),
+            Some(pending.expires_at),
+        )
     } else {
-        (base_url.clone(), None)
+        (base_url.clone(), None, None)
     };
 
     CompanionStatus {
@@ -340,6 +362,7 @@ pub fn get_status(runtime: &CompanionRuntime, db: Option<&Database>) -> Companio
         lan_ip,
         url: base_url,
         pairing_url,
+        pairing_code,
         pairing_expires_at,
         connected_clients,
         paired_devices_count,
@@ -441,6 +464,7 @@ pub async fn start_server(
         .route("/api/conversations/{id}/messages", get(api_get_messages))
         .route("/api/conversations/{id}/followup", post(api_send_followup))
         .route("/api/conversations/{id}/regenerate", post(api_regenerate))
+        .route("/api/stop", post(api_stop_stream))
         .route("/api/attachments/{id}", get(api_get_attachment))
         .route("/ws", get(ws_handler))
         .fallback_service(static_service)
@@ -879,6 +903,25 @@ async fn api_regenerate(
     (StatusCode::ACCEPTED, Json(serde_json::json!({"queued": true}))).into_response()
 }
 
+async fn api_stop_stream(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let port = *state.runtime.port.lock().unwrap_or_else(|e| e.into_inner());
+    if !is_valid_host_and_origin(&headers, port) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if authenticate_session(&state, &headers, None).await.is_none() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "Device pairing required"})),
+        )
+            .into_response();
+    }
+    let _ = state.app.emit("companion-stop-request", ());
+    (StatusCode::ACCEPTED, Json(serde_json::json!({"stopped": true}))).into_response()
+}
+
 async fn api_get_attachment(
     State(state): State<ServerState>,
     Path(id): Path<String>,
@@ -1055,10 +1098,19 @@ mod tests {
         let rt = CompanionRuntime::new();
         let pending = mint_pairing_code(&rt);
         assert!(pending.code.len() >= 20);
-        // First consumption succeeds
+        assert_eq!(pending.short_code.len(), 6);
+        assert!(pending.short_code.chars().all(|c| c.is_ascii_digit()));
+        // First consumption via QR code succeeds
         assert!(consume_pairing_code(&rt, &pending.code));
         // Second consumption MUST fail (single-use)
         assert!(!consume_pairing_code(&rt, &pending.code));
+        assert!(!consume_pairing_code(&rt, &pending.short_code));
+
+        // Fresh mint: consumption via formatted 6-digit manual code ("123 456") succeeds once
+        let pending2 = mint_pairing_code(&rt);
+        let spaced = format!("{} {}", &pending2.short_code[..3], &pending2.short_code[3..]);
+        assert!(consume_pairing_code(&rt, &spaced));
+        assert!(!consume_pairing_code(&rt, &pending2.short_code));
     }
 
     #[test]
