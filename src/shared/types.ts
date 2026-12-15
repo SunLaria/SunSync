@@ -289,7 +289,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ollamaBaseUrl: 'http://127.0.0.1:11434',
   lmStudioBaseUrl: 'http://127.0.0.1:1234',
   hotkey: 'CommandOrControl+Shift+Backquote',
-  toggleHotkey: 'CommandOrControl+Alt+S',
+  toggleHotkey: 'CommandOrControl+Shift+Tab',
   autoHideEnabled: true,
   autoHideSeconds: 12,
   excludeFromCapture: false,

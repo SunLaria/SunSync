@@ -1344,9 +1344,9 @@ export const SettingsModal: React.FC = () => {
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
                   {(
                     [
+                      { label: 'Ctrl + Shift + Tab', value: 'CommandOrControl+Shift+Tab' },
                       { label: 'Ctrl + Alt + S', value: 'CommandOrControl+Alt+S' },
                       { label: 'Ctrl + Alt + `', value: 'CommandOrControl+Alt+Backquote' },
-                      { label: 'Alt + `', value: 'Alt+Backquote' },
                     ] as const
                   ).map((preset) => (
                     <button

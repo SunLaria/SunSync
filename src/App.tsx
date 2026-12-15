@@ -30,9 +30,21 @@ export const App: React.FC = () => {
   const [pointerInside, setPointerInside] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
+  const panelVisibleRef = useRef<boolean>(true);
+  const closeTimerRef = useRef<number | null>(null);
 
   const markActivity = useCallback(() => {
     lastActivityRef.current = Date.now();
+  }, []);
+
+  const cancelPendingClose = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (animStateRef.current === 'closing') {
+      setAnimState('idle');
+    }
   }, []);
 
   // Clear the CSS slide-in animation transform once open finishes so native Win32 resizing is silky smooth
@@ -42,11 +54,18 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [animState]);
 
-  // Stable callback (uses ref instead of state dep) so global Tauri listeners are NEVER torn down mid-event!
+  // Stable callback (uses refs instead of state dep) so global Tauri listeners are NEVER torn down mid-event!
+  // Cancels cleanly if panel opens/captures before the 185ms hide animation completes.
   const triggerAnimatedClose = useCallback(() => {
-    if (animStateRef.current === 'closing') return;
+    if (!panelVisibleRef.current || animStateRef.current === 'closing') return;
     setAnimState('closing');
-    setTimeout(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      panelVisibleRef.current = false;
+      lastActivityRef.current = Date.now();
       tauriApi.hideMainPanel().catch(() => {});
       setAnimState('idle');
     }, 185);
@@ -65,6 +84,8 @@ export const App: React.FC = () => {
     const setup = async () => {
       const u1 = await tauriApi.listen('panel-animate-open', () => {
         if (!active) return;
+        cancelPendingClose();
+        panelVisibleRef.current = true;
         setAnimState('opening');
         markActivity();
       });
@@ -74,15 +95,23 @@ export const App: React.FC = () => {
       });
       const u3 = await tauriApi.listen('hotkey-capture-triggered', () => {
         if (!active) return;
+        cancelPendingClose();
+        panelVisibleRef.current = false;
         tauriApi.startRegionCapture().catch(console.error);
       });
       const u4 = await tauriApi.listen('tray-capture-full', () => {
         if (!active) return;
+        cancelPendingClose();
+        panelVisibleRef.current = false;
         const openPc = useAppStore.getState().shouldOpenPcPanelNow();
         tauriApi.captureFullVirtualScreen(openPc).catch(console.error);
       });
       const u5 = await tauriApi.listen<QuickActionCaptureEvent>('capture-completed', (evt) => {
         if (!active) return;
+        cancelPendingClose();
+        if (evt.openPcPanel || evt.customMode) {
+          panelVisibleRef.current = true;
+        }
         markActivity();
         useAppStore.getState().handleCaptureCompleted(evt).catch(console.error);
       });
@@ -130,9 +159,10 @@ export const App: React.FC = () => {
     setup();
     return () => {
       active = false;
+      cancelPendingClose();
       unlisteners.forEach((fn) => fn());
     };
-  }, [markActivity, triggerAnimatedClose]);
+  }, [cancelPendingClose, markActivity, triggerAnimatedClose]);
 
   // Esc hides panel when no sub-modal is open
   useEffect(() => {
@@ -159,11 +189,12 @@ export const App: React.FC = () => {
   }, []);
 
   // Smart Auto-Hide Timer:
-  // Only hides when pointer is outside, not pinned, not streaming, not typing, and no modal open.
+  // ONLY runs while the panel is actually visible — never schedules stale hides in background!
   useEffect(() => {
     if (!settings.autoHideEnabled) return;
     const interval = window.setInterval(() => {
       if (
+        !panelVisibleRef.current ||
         isPinned ||
         pointerInside ||
         inputFocused ||

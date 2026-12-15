@@ -982,7 +982,7 @@ pub fn register_toggle_hotkey(
         .get_setting("toggle_hotkey")
         .ok()
         .flatten()
-        .unwrap_or_else(|| "CommandOrControl+Alt+S".to_string());
+        .unwrap_or_else(|| "CommandOrControl+Shift+Tab".to_string());
     if !prev_shortcut.trim().is_empty() {
         let _ = gs.unregister(prev_shortcut.trim());
     }

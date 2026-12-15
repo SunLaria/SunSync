@@ -243,12 +243,12 @@ pub fn run() {
                 );
             }
 
-            // Register global Open/Toggle Chat shortcut (default: Ctrl+Alt+S)
+            // Register global Open/Toggle Chat shortcut (default: Ctrl+Shift+Tab)
             let saved_toggle_hotkey = database
                 .get_setting("toggle_hotkey")
                 .ok()
                 .flatten()
-                .unwrap_or_else(|| "CommandOrControl+Alt+S".to_string());
+                .unwrap_or_else(|| "CommandOrControl+Shift+Tab".to_string());
             if !saved_toggle_hotkey.trim().is_empty() && saved_toggle_hotkey != saved_hotkey {
                 let _ = app.global_shortcut().on_shortcut(
                     saved_toggle_hotkey.as_str(),

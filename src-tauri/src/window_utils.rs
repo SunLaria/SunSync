@@ -381,6 +381,7 @@ pub fn hide_main_panel_cleanly(window: &WebviewWindow) {
             floating_hud::apply_hud_exstyle(hwnd, true);
         }
         floating_hud::restore_last_external_foreground();
+        crate::diagnostics::record("info", "window", "hide_main_panel HUD");
     }
     #[cfg(not(windows))]
     {
