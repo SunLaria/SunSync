@@ -108,6 +108,7 @@ export class OpenAICompatibleProvider implements AIProvider {
         url: this.chatEndpoint(),
         headers: this.buildHeaders(),
         body: JSON.stringify(body),
+        timeoutMs: req.timeoutMs,
         signal: req.signal,
       },
       (chunk) => {

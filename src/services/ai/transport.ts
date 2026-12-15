@@ -185,6 +185,7 @@ export async function transportStream(
           headers: req.headers,
           body: req.body,
           googleOAuthClientId: req.googleOAuthClientId,
+          timeoutMs: req.timeoutMs,
         });
       })
       .catch((err) => {

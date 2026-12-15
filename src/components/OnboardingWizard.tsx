@@ -32,8 +32,15 @@ type GoogleAuthMode = 'apikey' | 'cloud_oauth';
 const OTHER_PROVIDERS: ProviderId[] = ['openai', 'anthropic', 'openrouter', 'deepseek'];
 
 export const OnboardingWizard: React.FC = () => {
-  const { settings, dynamicModels, updateSettings, refreshGoogleAuth, setProviderDiscoveredModels } =
-    useAppStore();
+  const {
+    settings,
+    dynamicModels,
+    updateSettings,
+    refreshGoogleAuth,
+    refreshConfiguredProviders,
+    recordModelProbeResults,
+    setProviderDiscoveredModels,
+  } = useAppStore();
   const t = STRINGS[settings.language];
   const o = t.onboarding;
   const isRtl = t.dir === 'rtl';
@@ -189,6 +196,8 @@ export const OnboardingWizard: React.FC = () => {
       if (res.discoveredModels?.length) {
         await setProviderDiscoveredModels(resolvedProviderId, res.discoveredModels);
       }
+      await recordModelProbeResults(resolvedProviderId, res.workingModels, res.unavailableModels);
+      await refreshConfiguredProviders();
       if (res.ok && res.selectedModel) {
         await updateSettings({ activeModel: res.selectedModel });
         setTestResult({ ok: true, msg: res.message });

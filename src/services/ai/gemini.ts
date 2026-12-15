@@ -2,7 +2,6 @@ import type { AttachmentRecord, ProviderId } from '@shared/types';
 import { HttpStatusError, transportRequest, transportStream } from './transport';
 import {
   isAuthFailure,
-  isRetryableModelFailure,
   type AICompletionResult,
   type AIMessageInput,
   type AIProvider,
@@ -11,13 +10,6 @@ import {
 } from './types';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const FALLBACK_CHAIN: Record<string, string[]> = {
-  'gemini-4-carbon': ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],
-  'gemini-4-neon': ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'],
-  'gemini-4-hydrogen': ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
-  'gemini-3.8-flash': ['gemini-3.6-flash', 'gemini-3.5-flash-lite'],
-  'gemini-3.6-flash': ['gemini-3.5-flash-lite'],
-};
 
 /**
  * Fetches live available chat/vision Gemini models directly from Google's API,
@@ -154,29 +146,8 @@ export class GeminiProvider implements AIProvider {
   }
 
   async streamChat(req: AIStreamRequest): Promise<AICompletionResult> {
-    const candidates = [req.model, ...(FALLBACK_CHAIN[req.model] ?? [])];
-    let lastError: unknown;
-
-    for (let i = 0; i < candidates.length; i++) {
-      const model = candidates[i];
-      if (i > 0) {
-        req.onModelFallback?.(candidates[i - 1], model);
-      }
-      try {
-        const text = await this.streamWithModel(model, req);
-        return { text, modelUsed: model };
-      } catch (err) {
-        lastError = err;
-        const canRetry =
-          err instanceof HttpStatusError && isRetryableModelFailure(err.status, err.message);
-        if (canRetry && i < candidates.length - 1) {
-          continue;
-        }
-        throw err;
-      }
-    }
-
-    throw lastError ?? new Error('Gemini streaming failed');
+    const text = await this.streamWithModel(req.model, req);
+    return { text, modelUsed: req.model };
   }
 
   private async streamWithModel(model: string, req: AIStreamRequest): Promise<string> {
@@ -202,6 +173,7 @@ export class GeminiProvider implements AIProvider {
         headers,
         body: JSON.stringify(payload),
         googleOAuthClientId: this.googleClientId,
+        timeoutMs: req.timeoutMs,
         signal: req.signal,
       },
       (chunk) => {

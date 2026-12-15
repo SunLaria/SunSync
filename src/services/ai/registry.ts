@@ -65,6 +65,8 @@ export interface PriorityTestResult {
   cancelled?: boolean;
   selectedModel?: string;
   selectedLabel?: string;
+  workingModels?: string[];
+  unavailableModels?: string[];
   discoveredModels?: ModelOption[];
   skippedCount: number;
   message: string;
@@ -166,6 +168,7 @@ export async function findBestWorkingModel(params: {
   // picking the highest-priority model that succeeded!
   const BATCH_SIZE = 3;
   const failures: string[] = [];
+  const unavailableModels: string[] = [];
   let skippedCount = 0;
 
   for (let start = 0; start < ordered.length; start += BATCH_SIZE) {
@@ -214,27 +217,47 @@ export async function findBestWorkingModel(params: {
       };
     }
 
-    // Pick the highest-priority model in this batch that succeeded!
+    // Collect every working model in this batch and record unavailable ones
+    const workingInBatch = batchResults.filter((item) => item.res.ok);
     for (const item of batchResults) {
-      if (item.res.ok) {
-        const msg =
-          skippedCount > 0
-            ? isHe
-              ? `נמצא מודל זמין: ${item.cand.label} (דולגו ${skippedCount} מודלים עמוסים/מוגבלים)`
-              : `Connected to ${item.cand.label} (skipped ${skippedCount} busy/restricted models)`
-            : isHe
-              ? `מחובר בהצלחה ל-${item.cand.label}`
-              : `Connected to ${item.cand.label}`;
-
-        return {
-          ok: true,
-          selectedModel: item.cand.id,
-          selectedLabel: item.cand.label,
-          discoveredModels: liveDiscovered.length > 0 ? liveDiscovered : undefined,
-          skippedCount,
-          message: msg,
-        };
+      if (!item.res.ok) {
+        unavailableModels.push(item.cand.id);
       }
+    }
+
+    if (workingInBatch.length > 0) {
+      const winner = workingInBatch[0];
+      // Count skipped models that appeared strictly before the winning model in priority order
+      for (const item of batchResults) {
+        if (item.cand.id === winner.cand.id) break;
+        if (!item.res.ok) {
+          skippedCount++;
+          failures.push(`${item.cand.label}: ${shortReason(item.res.status, item.res.message)}`);
+        }
+      }
+
+      const msg =
+        skippedCount > 0
+          ? isHe
+            ? `נמצא מודל זמין: ${winner.cand.label} (דולגו ${skippedCount} מודלים עמוסים/מוגבלים)`
+            : `Connected to ${winner.cand.label} (skipped ${skippedCount} busy/restricted models)`
+          : isHe
+            ? `מחובר בהצלחה ל-${winner.cand.label}`
+            : `Connected to ${winner.cand.label}`;
+
+      return {
+        ok: true,
+        selectedModel: winner.cand.id,
+        selectedLabel: winner.cand.label,
+        workingModels: workingInBatch.map((w) => w.cand.id),
+        unavailableModels,
+        discoveredModels: liveDiscovered.length > 0 ? liveDiscovered : undefined,
+        skippedCount,
+        message: msg,
+      };
+    }
+
+    for (const item of batchResults) {
       skippedCount++;
       failures.push(`${item.cand.label}: ${shortReason(item.res.status, item.res.message)}`);
     }
@@ -242,6 +265,7 @@ export async function findBestWorkingModel(params: {
 
   return {
     ok: false,
+    unavailableModels,
     discoveredModels: liveDiscovered.length > 0 ? liveDiscovered : undefined,
     skippedCount,
     message: isHe
@@ -252,41 +276,81 @@ export async function findBestWorkingModel(params: {
 
 /**
  * Universal streaming wrapper that walks down the provider's live priority model list
- * (strongest -> simplest) whenever the active model hits 503/429/404/403/529.
+ * (putting verified working models right after the requested model!) whenever the active
+ * model hits 503/429/404/403/529 or TTFB timeout.
  */
 export async function streamWithPriorityFallback(
   providerId: ProviderId,
   settings: AppSettings,
   req: AIStreamRequest,
-  dynamicModels?: DynamicModelMap
+  dynamicModels?: DynamicModelMap,
+  opts?: {
+    verifiedModels?: string[];
+    unavailableModels?: string[];
+    onModelVerified?: (modelId: string) => void;
+    onModelUnavailable?: (modelId: string) => void;
+  }
 ): Promise<AICompletionResult> {
   const provider = createAIProvider(providerId, settings);
   const models = getEffectiveModels(providerId, dynamicModels);
+  const verifiedSet = new Set(opts?.verifiedModels ?? []);
+  const unavailableSet = new Set(opts?.unavailableModels ?? []);
 
-  const priorityIds: string[] = [req.model];
+  // Smart fallback priority:
+  // 1) User's requested model
+  // 2) Already-verified working models (jumps straight to working Flash in 1 hop!)
+  // 3) Remaining untested models in priority order
+  // 4) Previously unavailable models as absolute last resort
+  const priorityIds: string[] = [];
+  const pushUnique = (id: string) => {
+    if (id && !priorityIds.includes(id)) priorityIds.push(id);
+  };
+
+  pushUnique(req.model);
+  for (const id of opts?.verifiedModels ?? []) {
+    pushUnique(id);
+  }
   for (const m of models) {
-    if (!priorityIds.includes(m.id)) {
-      priorityIds.push(m.id);
+    if (!unavailableSet.has(m.id) && !verifiedSet.has(m.id)) {
+      pushUnique(m.id);
+    }
+  }
+  for (const m of models) {
+    if (unavailableSet.has(m.id)) {
+      pushUnique(m.id);
     }
   }
 
   let lastError: unknown;
   for (let i = 0; i < priorityIds.length; i++) {
     const model = priorityIds[i];
+    const hasMoreFallbacks = i < priorityIds.length - 1;
     if (i > 0) {
       req.onModelFallback?.(priorityIds[i - 1], model);
     }
     try {
-      return await provider.streamChat({ ...req, model });
+      const result = await provider.streamChat({
+        ...req,
+        model,
+        // Fast 16s TTFB timeout when fallback models remain so a hung/throttled model
+        // rapidly switches to a working Flash model instead of hanging 90 seconds!
+        timeoutMs: hasMoreFallbacks ? 16_000 : 55_000,
+      });
+      opts?.onModelVerified?.(result.modelUsed);
+      return result;
     } catch (err) {
       lastError = err;
       if (err instanceof DOMException && err.name === 'AbortError') {
         throw err;
       }
-      const canRetry =
-        err instanceof HttpStatusError && isRetryableModelFailure(err.status, err.message);
-      if (canRetry && i < priorityIds.length - 1) {
-        continue;
+      const errStatus = err instanceof HttpStatusError ? err.status : 0;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const canRetry = isRetryableModelFailure(errStatus, errMsg);
+      if (canRetry) {
+        opts?.onModelUnavailable?.(model);
+        if (hasMoreFallbacks) {
+          continue;
+        }
       }
       throw err;
     }

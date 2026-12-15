@@ -12,6 +12,7 @@ export interface AIStreamRequest {
   messages: AIMessageInput[];
   temperature?: number;
   maxTokens?: number;
+  timeoutMs?: number;
   signal?: AbortSignal;
   onToken: (delta: string) => void;
   onModelFallback?: (fromModel: string, toModel: string) => void;
@@ -196,15 +197,23 @@ export function isAuthFailure(status: number, body: string): boolean {
 export function isRetryableModelFailure(status: number, body: string): boolean {
   if (isAuthFailure(status, body)) return false;
   // Retry next model in priority order on high demand (503), rate/free-tier limit (429),
-  // overloaded (529), server errors (500/502/504), or model unavailable/tier-restricted (404/403/400 model not found)
+  // overloaded (529), server errors (500/502/504), model unavailable/tier-restricted (404/403),
+  // or TTFB / stream timeouts so a stalled model immediately advances to a working Flash model!
   if ([403, 404, 429, 500, 502, 503, 504, 529].includes(status)) return true;
   const lower = body.toLowerCase();
   return (
+    lower.includes('timeout') ||
+    lower.includes('timed out') ||
+    lower.includes('stalled') ||
     lower.includes('high demand') ||
     lower.includes('overloaded') ||
     lower.includes('quota') ||
+    lower.includes('resource_exhausted') ||
     lower.includes('rate limit') ||
+    lower.includes('unavailable') ||
     lower.includes('not found') ||
-    lower.includes('not supported')
+    lower.includes('not supported') ||
+    lower.includes('permission') ||
+    lower.includes('billing')
   );
 }

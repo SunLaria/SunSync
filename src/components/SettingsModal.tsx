@@ -75,6 +75,8 @@ export const SettingsModal: React.FC = () => {
     dynamicModels,
     modelsSyncing,
     syncModels,
+    refreshConfiguredProviders,
+    recordModelProbeResults,
     setProviderDiscoveredModels,
     settingsOpen,
     settingsInitialTab,
@@ -251,11 +253,13 @@ export const SettingsModal: React.FC = () => {
         if (res.discoveredModels?.length) {
           await setProviderDiscoveredModels(providerId, res.discoveredModels);
         }
+        await recordModelProbeResults(providerId, res.workingModels, res.unavailableModels);
         if (res.selectedModel && res.selectedModel !== settings.activeModel) {
           await updateSettings({ activeModel: res.selectedModel });
         }
         setSecretInput('');
         await refreshSecretStatus();
+        await refreshConfiguredProviders();
         setTestState({
           loading: false,
           ok: true,
@@ -265,6 +269,7 @@ export const SettingsModal: React.FC = () => {
         // Key did not work — remove it so an invalid key is never stored
         await tauriApi.deleteSecret(secretKey).catch(() => {});
         await refreshSecretStatus();
+        await refreshConfiguredProviders();
         setTestState({
           loading: false,
           ok: false,
@@ -291,6 +296,7 @@ export const SettingsModal: React.FC = () => {
     if (!activeMeta.secretKey) return;
     await tauriApi.deleteSecret(activeMeta.secretKey);
     await refreshSecretStatus();
+    await refreshConfiguredProviders();
   };
 
   const handleGoogleSignIn = async () => {
@@ -303,6 +309,7 @@ export const SettingsModal: React.FC = () => {
       );
       setGoogleClientSecret('');
       await refreshGoogleAuth();
+      await refreshConfiguredProviders();
     } catch (e) {
       setOauthError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -318,6 +325,7 @@ export const SettingsModal: React.FC = () => {
       await refreshSecretStatus();
       await updateSettings({ activeProvider: 'openrouter', activeModel: 'openrouter/free' });
       await syncModels('openrouter');
+      await refreshConfiguredProviders();
     } catch (e) {
       setOrOAuthError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -328,6 +336,7 @@ export const SettingsModal: React.FC = () => {
   const handleGoogleSignOut = async () => {
     await tauriApi.googleOAuthSignOut();
     await refreshGoogleAuth();
+    await refreshConfiguredProviders();
   };
 
   const handleCancelTest = () => {
@@ -365,6 +374,12 @@ export const SettingsModal: React.FC = () => {
     if (res.discoveredModels?.length) {
       await setProviderDiscoveredModels(settings.activeProvider, res.discoveredModels);
     }
+    await recordModelProbeResults(
+      settings.activeProvider,
+      res.workingModels,
+      res.unavailableModels
+    );
+    await refreshConfiguredProviders();
     if (res.ok && res.selectedModel && res.selectedModel !== settings.activeModel) {
       await updateSettings({ activeModel: res.selectedModel });
     }

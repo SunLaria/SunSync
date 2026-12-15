@@ -19,6 +19,7 @@ import { STRINGS } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
 import { usePenScroll } from '@shared/usePenScroll';
 import { tauriApi } from '@/lib/tauri';
+import { getEffectiveModels } from '@/services/ai/modelDiscovery';
 import { useAppStore } from '@/store/useAppStore';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -59,7 +60,13 @@ interface ChatViewProps {
 export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocusChange }) => {
   const {
     settings,
+    dynamicModels,
+    configuredProviders,
+    verifiedModels,
+    unavailableModels,
     updateSettings,
+    setProviderAndModel,
+    openSettings,
     conversations,
     activeConversationId,
     messages,
@@ -664,6 +671,84 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                     {isThisStreaming && msg.content && (
                       <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-accent align-middle" />
                     )}
+
+                    {/* Clickable Available Model Switcher right inside Chat whenever an error occurs */}
+                    {!isThisStreaming && msg.content.startsWith('⚠️') && (() => {
+                      const suggestions: Array<{
+                        providerId: import('@shared/types').ProviderId;
+                        modelId: string;
+                        label: string;
+                        verified: boolean;
+                      }> = [];
+                      const seenKey = new Set<string>();
+                      for (const pid of configuredProviders) {
+                        const verified = verifiedModels[pid] ?? [];
+                        const unavail = new Set(unavailableModels[pid] ?? []);
+                        const all = getEffectiveModels(pid, dynamicModels);
+                        // Put verified working models first, then non-blocked fallback models
+                        for (const mid of verified) {
+                          const k = `${pid}:${mid}`;
+                          if (seenKey.has(k)) continue;
+                          seenKey.add(k);
+                          const label = all.find((m) => m.id === mid)?.label ?? mid;
+                          suggestions.push({ providerId: pid, modelId: mid, label, verified: true });
+                        }
+                        for (const m of all) {
+                          if (unavail.has(m.id)) continue;
+                          const k = `${pid}:${m.id}`;
+                          if (seenKey.has(k) || suggestions.length >= 6) continue;
+                          seenKey.add(k);
+                          suggestions.push({
+                            providerId: pid,
+                            modelId: m.id,
+                            label: m.label,
+                            verified: false,
+                          });
+                        }
+                      }
+
+                      return (
+                        <div className="mt-2.5 rounded-xl border border-indigo-400/25 bg-indigo-500/[0.08] p-2.5 text-[11px]">
+                          <div className="mb-2 font-medium text-ink">
+                            {suggestions.length > 0
+                              ? isHe
+                                ? 'מודלים זמינים שתוכל לעבור אליהם בלחיצה (וינסו מיד שוב):'
+                                : 'Available models you can switch to in 1 click (auto-retries):'
+                              : isHe
+                                ? 'לא הוגדר מפתח API פעיל לספק הזה.'
+                                : 'No active API key configured for this provider.'}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {suggestions.map((item) => (
+                              <button
+                                key={`${item.providerId}:${item.modelId}`}
+                                type="button"
+                                disabled={isStreaming}
+                                onClick={async () => {
+                                  await setProviderAndModel(item.providerId, item.modelId);
+                                  await regenerateResponse(msg.id);
+                                }}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition hover:scale-[1.02] disabled:opacity-40 ${
+                                  item.verified
+                                    ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                                    : 'border-indigo-400/35 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
+                                }`}
+                              >
+                                {item.verified && <Check className="h-3 w-3 text-emerald-400" />}
+                                <span>{item.label}</span>
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => openSettings('providers')}
+                              className="inline-flex items-center gap-1 rounded-full border border-black/15 bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition hover:border-accent hover:text-ink dark:border-white/15"
+                            >
+                              <span>{isHe ? 'הגדרות ספקי AI...' : 'AI Provider Settings...'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 

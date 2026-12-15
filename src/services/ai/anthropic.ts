@@ -77,6 +77,7 @@ export class AnthropicProvider implements AIProvider {
         url: ANTHROPIC_URL,
         headers: this.headers(),
         body: JSON.stringify(body),
+        timeoutMs: req.timeoutMs,
         signal: req.signal,
       },
       (chunk) => {

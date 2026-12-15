@@ -62,6 +62,9 @@ interface AppStoreState {
   runtimeInfo: AppRuntimeInfo;
   settings: AppSettings;
   dynamicModels: DynamicModelMap;
+  configuredProviders: ProviderId[];
+  verifiedModels: Partial<Record<ProviderId, string[]>>;
+  unavailableModels: Partial<Record<ProviderId, string[]>>;
   modelsSyncing: boolean;
   googleAuth: GoogleAuthStatus;
   companionStatus: CompanionStatus;
@@ -91,6 +94,12 @@ interface AppStoreState {
   // Actions
   init: () => Promise<void>;
   syncModels: (providerId?: ProviderId) => Promise<void>;
+  refreshConfiguredProviders: () => Promise<void>;
+  recordModelProbeResults: (
+    providerId: ProviderId,
+    working?: string[],
+    unavailable?: string[]
+  ) => Promise<void>;
   setProviderDiscoveredModels: (providerId: ProviderId, models: ModelOption[]) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   setProviderAndModel: (provider: ProviderId, model?: string) => Promise<void>;
@@ -132,12 +141,21 @@ interface AppStoreState {
 
 const SETTINGS_KEY = 'app_settings_v1';
 const CACHED_MODELS_KEY = 'cached_models_v3';
+const MODEL_ACCESS_KEY = 'model_access_v1';
+
+interface StoredModelAccess {
+  verified: Partial<Record<ProviderId, string[]>>;
+  unavailable: Partial<Record<ProviderId, string[]>>;
+}
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
   runtimeInfo: { isPortable: false, dataDir: '', version: '1.0.0' },
   settings: DEFAULT_SETTINGS,
   dynamicModels: {},
+  configuredProviders: [],
+  verifiedModels: {},
+  unavailableModels: {},
   modelsSyncing: false,
   googleAuth: { signedIn: false, email: null, expiresAt: null },
   companionStatus: {
@@ -171,15 +189,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   init: async () => {
     try {
-      const [rawSettings, rawCachedModels, runtimeInfo, googleAuth, companionStatus, conversations] =
-        await Promise.all([
-          tauriApi.dbGetSetting(SETTINGS_KEY),
-          tauriApi.dbGetSetting(CACHED_MODELS_KEY),
-          tauriApi.getRuntimeInfo(),
-          tauriApi.googleOAuthStatus(),
-          tauriApi.companionGetStatus(),
-          tauriApi.dbListConversations(100),
-        ]);
+      const [
+        rawSettings,
+        rawCachedModels,
+        rawModelAccess,
+        runtimeInfo,
+        googleAuth,
+        companionStatus,
+        conversations,
+      ] = await Promise.all([
+        tauriApi.dbGetSetting(SETTINGS_KEY),
+        tauriApi.dbGetSetting(CACHED_MODELS_KEY),
+        tauriApi.dbGetSetting(MODEL_ACCESS_KEY),
+        tauriApi.getRuntimeInfo(),
+        tauriApi.googleOAuthStatus(),
+        tauriApi.companionGetStatus(),
+        tauriApi.dbListConversations(100),
+      ]);
 
       let mergedSettings: AppSettings = { ...DEFAULT_SETTINGS };
       if (rawSettings) {
@@ -195,6 +221,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       if (rawCachedModels) {
         try {
           cachedModels = JSON.parse(rawCachedModels) as DynamicModelMap;
+        } catch {
+          // ignore
+        }
+      }
+
+      let verifiedModels: Partial<Record<ProviderId, string[]>> = {};
+      let unavailableModels: Partial<Record<ProviderId, string[]>> = {};
+      if (rawModelAccess) {
+        try {
+          const parsedAccess = JSON.parse(rawModelAccess) as Partial<StoredModelAccess>;
+          if (parsedAccess.verified) verifiedModels = parsedAccess.verified;
+          if (parsedAccess.unavailable) unavailableModels = parsedAccess.unavailable;
         } catch {
           // ignore
         }
@@ -237,6 +275,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         runtimeInfo,
         settings: mergedSettings,
         dynamicModels: cachedModels,
+        verifiedModels,
+        unavailableModels,
         googleAuth,
         companionStatus,
         conversations,
@@ -244,9 +284,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         messages,
       });
 
-      // Automatically refresh live available models for all configured AI providers on every launch!
+      // Detect configured providers immediately & refresh live models in background
+      get()
+        .refreshConfiguredProviders()
+        .catch(() => {});
       get()
         .syncModels()
+        .then(() => get().refreshConfiguredProviders())
         .catch(() => {});
     } catch (e) {
       console.error('Init failed:', e);
@@ -284,6 +328,60 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     } finally {
       set({ modelsSyncing: false });
     }
+  },
+
+  refreshConfiguredProviders: async () => {
+    const [hasGemini, hasOpenAI, hasAnthropic, hasOpenRouter, hasDeepSeek, googleAuth] =
+      await Promise.all([
+        tauriApi.hasSecret('gemini_api_key').catch(() => false),
+        tauriApi.hasSecret('openai_api_key').catch(() => false),
+        tauriApi.hasSecret('anthropic_api_key').catch(() => false),
+        tauriApi.hasSecret('openrouter_api_key').catch(() => false),
+        tauriApi.hasSecret('deepseek_api_key').catch(() => false),
+        tauriApi.googleOAuthStatus().catch(() => get().googleAuth),
+      ]);
+
+    const dyn = get().dynamicModels;
+    const configured: ProviderId[] = [];
+    if (hasGemini) configured.push('gemini_apikey');
+    if (googleAuth.signedIn) configured.push('gemini_oauth');
+    if (hasOpenAI) configured.push('openai');
+    if (hasAnthropic) configured.push('anthropic');
+    if (hasOpenRouter) configured.push('openrouter');
+    if (hasDeepSeek) configured.push('deepseek');
+    if ((dyn.ollama?.length ?? 0) > 0) configured.push('ollama');
+    if ((dyn.lmstudio?.length ?? 0) > 0) configured.push('lmstudio');
+
+    set({ configuredProviders: configured, googleAuth });
+  },
+
+  recordModelProbeResults: async (providerId, working = [], unavailable = []) => {
+    const prevVerified = get().verifiedModels[providerId] ?? [];
+    const prevUnavail = get().unavailableModels[providerId] ?? [];
+
+    const workingSet = new Set(working);
+    const unavailSet = new Set(unavailable);
+
+    // Verified wins over unavailable; new working models go to the front
+    const nextVerified: string[] = [];
+    for (const id of [...working, ...prevVerified]) {
+      if (id && !unavailSet.has(id) && !nextVerified.includes(id)) {
+        nextVerified.push(id);
+      }
+    }
+    const nextUnavail: string[] = [];
+    for (const id of [...unavailable, ...prevUnavail]) {
+      if (id && !workingSet.has(id) && !nextVerified.includes(id) && !nextUnavail.includes(id)) {
+        nextUnavail.push(id);
+      }
+    }
+
+    const verifiedModels = { ...get().verifiedModels, [providerId]: nextVerified };
+    const unavailableModels = { ...get().unavailableModels, [providerId]: nextUnavail };
+    set({ verifiedModels, unavailableModels });
+
+    const payload: StoredModelAccess = { verified: verifiedModels, unavailable: unavailableModels };
+    await tauriApi.dbSetSetting(MODEL_ACCESS_KEY, JSON.stringify(payload)).catch(() => {});
   },
 
   setProviderDiscoveredModels: async (providerId, models) => {
@@ -687,8 +785,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             set({
               fallbackNotice:
                 settings.language === 'he'
-                  ? `עומס ב-${fromModel} — עבר אוטומטית ל-${toModel}`
-                  : `${fromModel} busy — switched automatically to ${toModel}`,
+                  ? `עומס/מגבלה ב-${fromModel} — עבר אוטומטית ל-${toModel}`
+                  : `${fromModel} busy/restricted — switched automatically to ${toModel}`,
             });
           },
           onToken: (delta) => {
@@ -707,8 +805,23 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             }
           },
         },
-        get().dynamicModels
+        get().dynamicModels,
+        {
+          verifiedModels: get().verifiedModels[settings.activeProvider],
+          unavailableModels: get().unavailableModels[settings.activeProvider],
+          onModelVerified: (okModel) => {
+            void get().recordModelProbeResults(settings.activeProvider, [okModel], []);
+          },
+          onModelUnavailable: (badModel) => {
+            void get().recordModelProbeResults(settings.activeProvider, [], [badModel]);
+          },
+        }
       );
+
+      // If fallback succeeded on a working model, switch activeModel to it automatically!
+      if (result.modelUsed && result.modelUsed !== settings.activeModel) {
+        void get().updateSettings({ activeModel: result.modelUsed });
+      }
 
       flushCompanionDelta();
       await tauriApi.dbUpdateMessageContent(assistantMsg.id, result.text);
@@ -927,8 +1040,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             set({
               fallbackNotice:
                 settings.language === 'he'
-                  ? `עומס ב-${fromModel} — עבר אוטומטית ל-${toModel}`
-                  : `${fromModel} busy — switched automatically to ${toModel}`,
+                  ? `עומס/מגבלה ב-${fromModel} — עבר אוטומטית ל-${toModel}`
+                  : `${fromModel} busy/restricted — switched automatically to ${toModel}`,
             });
           },
           onToken: (delta) => {
@@ -944,8 +1057,22 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             }
           },
         },
-        get().dynamicModels
+        get().dynamicModels,
+        {
+          verifiedModels: get().verifiedModels[settings.activeProvider],
+          unavailableModels: get().unavailableModels[settings.activeProvider],
+          onModelVerified: (okModel) => {
+            void get().recordModelProbeResults(settings.activeProvider, [okModel], []);
+          },
+          onModelUnavailable: (badModel) => {
+            void get().recordModelProbeResults(settings.activeProvider, [], [badModel]);
+          },
+        }
       );
+
+      if (result.modelUsed && result.modelUsed !== settings.activeModel) {
+        void get().updateSettings({ activeModel: result.modelUsed });
+      }
 
       flushCompanionDelta();
       await tauriApi.dbUpdateMessageContent(assistantMessageId, result.text);

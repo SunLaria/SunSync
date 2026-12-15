@@ -28,6 +28,9 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
   const {
     settings,
     dynamicModels,
+    configuredProviders,
+    verifiedModels,
+    unavailableModels,
     companionStatus,
     isPinned,
     togglePin,
@@ -38,6 +41,7 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
     shouldOpenPcPanelNow,
   } = useAppStore();
 
+  const isHe = settings.language === 'he';
   const t = STRINGS[settings.language].header;
   const [menuOpen, setMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -117,60 +121,105 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
               }`}
             >
               <div className="max-h-72 space-y-1.5 overflow-y-auto">
-                {(Object.keys(PROVIDER_CATALOG) as ProviderId[])
-                  .filter((pid) =>
-                    settings.activeProvider === 'gemini_oauth'
-                      ? pid !== 'gemini_apikey'
-                      : pid !== 'gemini_oauth'
-                  )
-                  .map((pid) => {
-                  const meta = PROVIDER_CATALOG[pid];
-                  const isCurrentProvider = settings.activeProvider === pid;
-                  const displayName =
-                    pid === 'gemini_apikey' || pid === 'gemini_oauth'
-                      ? 'Google Gemini'
-                      : meta.name;
-                  return (
-                    <div key={pid} className="rounded-lg p-1">
-                      <div className="px-2 py-0.5 text-start text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                        {displayName}
+                {(() => {
+                  // Only show providers that the user has actually configured!
+                  const visibleProviders: ProviderId[] =
+                    configuredProviders.length > 0
+                      ? configuredProviders
+                      : [settings.activeProvider];
+
+                  return visibleProviders.map((pid) => {
+                    const meta = PROVIDER_CATALOG[pid];
+                    const isCurrentProvider = settings.activeProvider === pid;
+                    const isConfigured = configuredProviders.includes(pid);
+                    const verifiedSet = new Set(verifiedModels[pid] ?? []);
+                    const unavailSet = new Set(unavailableModels[pid] ?? []);
+                    const displayName =
+                      pid === 'gemini_apikey' || pid === 'gemini_oauth'
+                        ? 'Google Gemini'
+                        : meta.name;
+
+                    // Sort verified working models to the TOP, untested in middle, restricted/blocked at bottom
+                    const rawModels = getEffectiveModels(pid, dynamicModels);
+                    const sortedModels = [...rawModels].sort((a, b) => {
+                      const rank = (id: string) =>
+                        verifiedSet.has(id) ? 0 : unavailSet.has(id) ? 2 : 1;
+                      return rank(a.id) - rank(b.id);
+                    });
+
+                    return (
+                      <div key={pid} className="rounded-lg p-1">
+                        <div className="flex items-center justify-between px-2 py-0.5 text-start text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
+                          <span>{displayName}</span>
+                          {!isConfigured && (
+                            <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium normal-case text-amber-400">
+                              {isHe ? 'לא מוגדר' : 'Not configured'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 space-y-0.5">
+                          {sortedModels.map((m) => {
+                            const active = isCurrentProvider && settings.activeModel === m.id;
+                            const isVerified = verifiedSet.has(m.id);
+                            const isUnavail = unavailSet.has(m.id);
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => {
+                                  setProviderAndModel(pid, m.id);
+                                  setMenuOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-start text-xs transition ${
+                                  active
+                                    ? 'bg-accent text-white'
+                                    : isUnavail
+                                      ? 'text-ink-muted opacity-60 hover:bg-black/5 hover:opacity-90 dark:hover:bg-white/10'
+                                      : 'text-ink hover:bg-black/5 dark:hover:bg-white/10'
+                                }`}
+                              >
+                                <span className="truncate">{m.label}</span>
+                                {isVerified ? (
+                                  <span
+                                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                                      active
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-emerald-500/15 text-emerald-400'
+                                    }`}
+                                  >
+                                    {isHe ? '✓ זמין' : '✓ Ready'}
+                                  </span>
+                                ) : isUnavail ? (
+                                  <span
+                                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] ${
+                                      active
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-rose-500/15 text-rose-400'
+                                    }`}
+                                  >
+                                    {isHe ? 'מוגבל' : 'Limited'}
+                                  </span>
+                                ) : (
+                                  m.badge && (
+                                    <span
+                                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] ${
+                                        active
+                                          ? 'bg-white/20 text-white'
+                                          : 'bg-accent-soft text-accent'
+                                      }`}
+                                    >
+                                      {m.badge}
+                                    </span>
+                                  )
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="mt-0.5 space-y-0.5">
-                        {getEffectiveModels(pid, dynamicModels).map((m) => {
-                          const active = isCurrentProvider && settings.activeModel === m.id;
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => {
-                                setProviderAndModel(pid, m.id);
-                                setMenuOpen(false);
-                              }}
-                              className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-start text-xs transition ${
-                                active
-                                  ? 'bg-accent text-white'
-                                  : 'text-ink hover:bg-black/5 dark:hover:bg-white/10'
-                              }`}
-                            >
-                              <span className="truncate">{m.label}</span>
-                              {m.badge && (
-                                <span
-                                  className={`rounded-full px-1.5 py-0.5 text-[10px] ${
-                                    active
-                                      ? 'bg-white/20 text-white'
-                                      : 'bg-accent-soft text-accent'
-                                  }`}
-                                >
-                                  {m.badge}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  });
+                })()}
               </div>
               <div className="mt-1 border-t border-black/10 pt-1 dark:border-white/10">
                 <button
