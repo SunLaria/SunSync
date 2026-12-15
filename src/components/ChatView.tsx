@@ -91,7 +91,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
 
   const zoomTimerRef = useRef<number | null>(null);
   const dragDepthRef = useRef(0);
-  const isNearBottomRef = useRef(true);
+  const lastTurnCountRef = useRef(0);
+  const lastConvIdRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -132,31 +133,61 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
     adjustFontSize(settings.chatFontSize + (e.deltaY < 0 ? 1 : -1));
   };
 
-  // Smart auto-scroll: follows live streaming ONLY when user hasn't scrolled up to read
-  const handleScroll = () => {
-    onUserActivity();
+  const updateScrollBottomPill = () => {
     const el = scrollRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = distanceFromBottom < 85;
-    isNearBottomRef.current = nearBottom;
-    setShowScrollBottom(!nearBottom && el.scrollHeight > el.clientHeight + 120);
+    setShowScrollBottom(distanceFromBottom > 90 && el.scrollHeight > el.clientHeight + 120);
+  };
+
+  const handleScroll = () => {
+    onUserActivity();
+    updateScrollBottomPill();
   };
 
   const scrollToBottom = (smooth = true) => {
     const el = scrollRef.current;
     if (!el) return;
-    isNearBottomRef.current = true;
     setShowScrollBottom(false);
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   };
 
+  // Never auto-drag the viewport down while an AI answer is streaming!
+  // Only scroll once when a new user question is added (so the question + start of the answer stay right in view),
+  // or when switching to a different conversation from History.
   useEffect(() => {
-    if (!isNearBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: isStreaming ? 'auto' : 'smooth' });
-  }, [messages, isStreaming]);
+
+    const userCount = messages.filter((m) => m.role === 'user').length;
+    const switchedConv = activeConversationId !== lastConvIdRef.current;
+
+    if (switchedConv) {
+      lastConvIdRef.current = activeConversationId;
+      lastTurnCountRef.current = userCount;
+      // When opening a chat from History, scroll gently to the start of the latest question/answer
+      const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
+      const lastUserNode = userNodes[userNodes.length - 1];
+      if (lastUserNode) {
+        el.scrollTo({ top: Math.max(0, lastUserNode.offsetTop - 12), behavior: 'auto' });
+      }
+      updateScrollBottomPill();
+      return;
+    }
+
+    if (userCount > lastTurnCountRef.current) {
+      lastTurnCountRef.current = userCount;
+      const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
+      const lastUserNode = userNodes[userNodes.length - 1];
+      if (lastUserNode) {
+        el.scrollTo({ top: Math.max(0, lastUserNode.offsetTop - 12), behavior: 'smooth' });
+      }
+    } else if (userCount < lastTurnCountRef.current) {
+      lastTurnCountRef.current = userCount;
+    }
+
+    updateScrollBottomPill();
+  }, [messages, activeConversationId]);
 
   useEffect(() => {
     if (focusInputTrigger > 0) {
@@ -320,7 +351,6 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
 
     setInput('');
     setPendingTextFiles([]);
-    isNearBottomRef.current = true;
     onUserActivity();
     await sendMessage(combinedPrompt);
   };
@@ -552,6 +582,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
             return (
               <div
                 key={msg.id}
+                data-msg-role={msg.role}
                 className={`group flex flex-col ${isUser ? 'items-start' : 'items-end'}`}
               >
                 {isUser ? (

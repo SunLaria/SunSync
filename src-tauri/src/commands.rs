@@ -95,9 +95,39 @@ pub fn set_exclude_from_capture(app: AppHandle, exclude: bool) -> Result<(), Str
 }
 
 #[tauri::command]
-pub fn set_panel_dock_position(app: AppHandle, dock: String) -> Result<(), String> {
+pub fn set_panel_dock_position(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    dock: String,
+) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         window_utils::position_main_panel_dock(&win, &dock)?;
+        if let Some(bounds) = window_utils::read_current_window_bounds(&win) {
+            if let Ok(json) = serde_json::to_string(&bounds) {
+                let _ = state.db.set_setting("panel_bounds", &json);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Resets the floating panel back to its clean default position & size on the primary monitor
+/// and immediately brings it into view (rescue action from the System Tray right-click menu).
+#[tauri::command]
+pub fn reset_main_panel_bounds(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let _ = state.db.set_setting("panel_bounds", "");
+    let saved_dock = state
+        .db
+        .get_setting("panel_dock")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "left".to_string());
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        window_utils::position_main_panel_dock(&win, &saved_dock)?;
+        window_utils::force_show_above_fullscreen(&win);
+        let _ = app.emit("panel-animate-open", ());
     }
     Ok(())
 }

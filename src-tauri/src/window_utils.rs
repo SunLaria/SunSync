@@ -1,6 +1,15 @@
 use serde::{Deserialize, Serialize};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedWindowBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VirtualScreenBounds {
@@ -236,6 +245,47 @@ pub fn position_main_panel_dock(window: &WebviewWindow, dock: &str) -> Result<()
         let _ = window.set_position(PhysicalPosition::new(x.max(mon_pos.x), y));
     }
     Ok(())
+}
+
+/// Reads the current physical bounds of the main window when it is visible and not minimized
+/// (ignoring Windows' -32000 minimized sentinel coordinates).
+pub fn read_current_window_bounds(window: &WebviewWindow) -> Option<SavedWindowBounds> {
+    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return None;
+    }
+    let pos = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    if pos.x <= -10000 || pos.y <= -10000 || size.width < 320 || size.height < 380 {
+        return None;
+    }
+    Some(SavedWindowBounds {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
+/// Restores saved window position & size ONLY if the header remains safely reachable inside
+/// the current connected virtual screen (protects against unplugged second monitors).
+pub fn restore_saved_window_bounds(window: &WebviewWindow, bounds: SavedWindowBounds) -> bool {
+    if bounds.width < 320 || bounds.height < 380 || bounds.width > 4200 || bounds.height > 3000 {
+        return false;
+    }
+    let vs = get_virtual_screen_bounds();
+    let vs_right = vs.x + vs.width as i32;
+    let vs_bottom = vs.y + vs.height as i32;
+
+    // Ensure at least 120px horizontally and the top 60px title bar are visibly on-screen
+    let visible_x = (bounds.x + bounds.width as i32).min(vs_right) - bounds.x.max(vs.x);
+    let top_in_view = bounds.y >= vs.y - 20 && bounds.y <= vs_bottom - 80;
+    if visible_x < 120 || !top_in_view {
+        return false;
+    }
+
+    let _ = window.set_size(PhysicalSize::new(bounds.width, bounds.height));
+    let _ = window.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+    true
 }
 
 /// Starts a rock-solid native Win32 8-directional window resize directly via

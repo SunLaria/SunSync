@@ -110,14 +110,26 @@ pub fn run() {
 
             app.manage(app_state);
 
-            // Position the main floating assistant panel cleanly on primary display
+            // Position the main floating assistant panel: restore user's saved position/size if safely on-screen,
+            // otherwise dock cleanly on the primary display
             let saved_dock = database
                 .get_setting("panel_dock")
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| "left".to_string());
+            let saved_bounds = database
+                .get_setting("panel_bounds")
+                .ok()
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<window_utils::SavedWindowBounds>(&raw).ok());
+
             if let Some(main_win) = app.get_webview_window("main") {
-                let _ = window_utils::position_main_panel_dock(&main_win, &saved_dock);
+                let restored = saved_bounds
+                    .map(|b| window_utils::restore_saved_window_bounds(&main_win, b))
+                    .unwrap_or(false);
+                if !restored {
+                    let _ = window_utils::position_main_panel_dock(&main_win, &saved_dock);
+                }
                 let _ = main_win.set_always_on_top(true);
 
                 // If launched with --minimized (autostart) or --capture (pen button), keep main panel hidden initially
@@ -136,13 +148,28 @@ pub fn run() {
                     let _ = main_win.show();
                 }
 
-                // Closing the main panel hides it to tray instead of terminating the app
+                // Persist user's custom position & size whenever moved/resized; hide to tray on close
                 let win_clone = main_win.clone();
-                main_win.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
+                let db_bounds = database.clone();
+                let last_saved: Arc<Mutex<Option<window_utils::SavedWindowBounds>>> =
+                    Arc::new(Mutex::new(saved_bounds));
+                main_win.on_window_event(move |event| match event {
+                    WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         let _ = win_clone.hide();
                     }
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                        if let Some(bounds) = window_utils::read_current_window_bounds(&win_clone) {
+                            let mut guard = last_saved.lock().unwrap_or_else(|e| e.into_inner());
+                            if *guard != Some(bounds) {
+                                *guard = Some(bounds);
+                                if let Ok(json) = serde_json::to_string(&bounds) {
+                                    let _ = db_bounds.set_setting("panel_bounds", &json);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
                 });
             }
 
@@ -216,6 +243,13 @@ pub fn run() {
             let item_full =
                 MenuItem::with_id(app, "capture_full", "Capture All Screens", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
+            let item_reset = MenuItem::with_id(
+                app,
+                "reset_window",
+                "Reset Window Position & Size",
+                true,
+                None::<&str>,
+            )?;
             let item_settings =
                 MenuItem::with_id(app, "settings", "Settings & Companion QR", true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
@@ -228,6 +262,7 @@ pub fn run() {
                     &item_region,
                     &item_full,
                     &sep1,
+                    &item_reset,
                     &item_settings,
                     &sep2,
                     &item_quit,
@@ -247,6 +282,9 @@ pub fn run() {
                     }
                     "capture_full" => {
                         let _ = app_handle.emit("tray-capture-full", ());
+                    }
+                    "reset_window" => {
+                        let _ = commands::reset_main_panel_bounds(app_handle.clone());
                     }
                     "settings" => {
                         let _ = commands::show_main_panel(app_handle.clone());
@@ -283,6 +321,7 @@ pub fn run() {
             commands::toggle_main_panel,
             commands::set_exclude_from_capture,
             commands::set_panel_dock_position,
+            commands::reset_main_panel_bounds,
             commands::start_resize_window,
             commands::start_region_capture,
             commands::capture_full_virtual_screen,

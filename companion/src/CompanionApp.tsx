@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowUp,
   Check,
   Copy,
@@ -70,6 +71,7 @@ export const CompanionApp: React.FC = () => {
   const [followUp, setFollowUp] = useState('');
   const [sendingFollowUp, setSendingFollowUp] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [fontSize, setFontSize] = useState<number>(() => {
     const saved = Number(localStorage.getItem('studylens_companion_fontsize'));
     return saved >= 11 && saved <= 20 ? saved : 14;
@@ -91,6 +93,8 @@ export const CompanionApp: React.FC = () => {
   }, [fontSize]);
 
   const activeIdRef = useRef<string | null>(null);
+  const lastTurnCountRef = useRef(0);
+  const lastConvIdRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers } =
     usePenScroll(scrollRef);
@@ -144,12 +148,52 @@ export const CompanionApp: React.FC = () => {
     }
   }, [activeId, fetchMessages]);
 
-  // Auto-scroll on new messages / streaming tokens
+  const updateCompanionScrollBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(dist > 90 && el.scrollHeight > el.clientHeight + 120);
+  }, []);
+
+  const scrollCompanionToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setShowScrollBottom(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
+
+  // Keep the start of the new answer in view — never yank the phone screen to the bottom while streaming!
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: streamingMsgId ? 'auto' : 'smooth' });
-  }, [messages, streamingMsgId]);
+
+    const userCount = messages.filter((m) => m.role === 'user').length;
+    const switched = activeId !== lastConvIdRef.current;
+
+    if (switched) {
+      lastConvIdRef.current = activeId;
+      lastTurnCountRef.current = userCount;
+      const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
+      const lastUserNode = userNodes[userNodes.length - 1];
+      if (lastUserNode) {
+        el.scrollTo({ top: Math.max(0, lastUserNode.offsetTop - 12), behavior: 'auto' });
+      }
+      updateCompanionScrollBottom();
+      return;
+    }
+
+    if (userCount > lastTurnCountRef.current) {
+      lastTurnCountRef.current = userCount;
+      const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
+      const lastUserNode = userNodes[userNodes.length - 1];
+      if (lastUserNode) {
+        el.scrollTo({ top: Math.max(0, lastUserNode.offsetTop - 12), behavior: 'smooth' });
+      }
+    } else if (userCount < lastTurnCountRef.current) {
+      lastTurnCountRef.current = userCount;
+    }
+    updateCompanionScrollBottom();
+  }, [messages, activeId, updateCompanionScrollBottom]);
 
   // Resilient WebSocket live sync connection to PC
   useEffect(() => {
@@ -506,7 +550,7 @@ export const CompanionApp: React.FC = () => {
       )}
 
       {/* Main Synced Chat Area */}
-      <main className="flex min-w-0 flex-1 flex-col">
+      <main className="relative flex min-w-0 flex-1 flex-col">
         <header
           className={`flex h-14 shrink-0 items-center justify-between gap-2 border-b px-3 ${
             uiStyle === 'classic'
@@ -630,6 +674,7 @@ export const CompanionApp: React.FC = () => {
         {/* Messages */}
         <div
           ref={scrollRef}
+          onScroll={updateCompanionScrollBottom}
           {...penHandlers}
           className={`companion-scroll flex-1 space-y-4 px-4 py-4 md:px-8 ${
             penLockNoSelect ? 'pen-no-select' : ''
@@ -654,6 +699,7 @@ export const CompanionApp: React.FC = () => {
               return (
                 <div
                   key={msg.id}
+                  data-msg-role={msg.role}
                   className={`mx-auto flex max-w-3xl flex-col ${
                     isUser ? 'items-start' : 'items-end'
                   }`}
@@ -767,6 +813,18 @@ export const CompanionApp: React.FC = () => {
             })
           )}
         </div>
+
+        {/* Floating Scroll-to-Bottom Pill when answer extends below the fold */}
+        {showScrollBottom && activeConv && (
+          <button
+            type="button"
+            onClick={scrollCompanionToBottom}
+            className="absolute bottom-[82px] left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-[#151a2b]/95 px-3 py-1.5 text-[11px] font-medium text-slate-100 shadow-xl backdrop-blur-md transition hover:border-indigo-400"
+          >
+            <ArrowDown className="h-3.5 w-3.5 text-indigo-400" />
+            <span>{isHe ? 'למטה' : 'Latest'}</span>
+          </button>
+        )}
 
         {/* Send follow-up from Companion back to PC */}
         {activeConv && (
