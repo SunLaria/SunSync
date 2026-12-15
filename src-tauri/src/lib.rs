@@ -1,0 +1,324 @@
+mod ai_proxy;
+mod capture;
+mod commands;
+mod companion_server;
+mod db;
+mod oauth;
+mod pen_utils;
+mod secrets;
+mod state;
+mod window_utils;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, WindowEvent,
+};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartExt};
+use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+use crate::db::Database;
+use crate::state::{AppState, CompanionRuntime};
+
+fn resolve_companion_dist_dir(app: &tauri::App) -> PathBuf {
+    // 1. Tauri bundled resource dir
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let candidate = res_dir.join("companion-dist");
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    // 2. Portable layout next to executable
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = dir.join("companion-dist");
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+    }
+    // 3. Dev layout inside src-tauri/companion-dist
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("companion-dist")
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // Second launch detected — check if triggered by StudyLensCapture.exe (Pen button) or normal app launch
+            if args.iter().any(|a| a == "--capture") {
+                let _ = app.emit("hotkey-capture-triggered", ());
+            } else if args.iter().any(|a| a == "--capture-full") {
+                let _ = app.emit("tray-capture-full", ());
+            } else {
+                // App shortcut launched while already running: bring to screen & start a fresh New Chat
+                let _ = commands::show_main_panel(app.clone());
+                let _ = app.emit("app-shortcut-launched", ());
+            }
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--minimized"]),
+        ))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let default_data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| PathBuf::from("."));
+            let (data_dir, is_portable) = db::resolve_data_dir(default_data_dir);
+            let database = Arc::new(
+                Database::open(&data_dir).expect("Failed to initialize StudyLens SQLite database"),
+            );
+
+            // Enable auto-start on first run (non-portable installs), unless user disabled it
+            if !is_portable {
+                let first_run_done = database
+                    .get_setting("autostart_initialized")
+                    .ok()
+                    .flatten()
+                    .is_some();
+                if !first_run_done {
+                    let _ = app.autolaunch().enable();
+                    let _ = database.set_setting("autostart_initialized", "true");
+                }
+            }
+
+            let companion_dist_dir = resolve_companion_dist_dir(app);
+            let companion_runtime = Arc::new(CompanionRuntime::new());
+
+            let http_client = reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(6))
+                .pool_idle_timeout(std::time::Duration::from_secs(60))
+                .build()
+                .expect("Failed to build HTTP client");
+
+            let app_state = AppState {
+                db: database.clone(),
+                data_dir,
+                is_portable,
+                companion_dist_dir: companion_dist_dir.clone(),
+                http_client,
+                pending_capture: Mutex::new(None),
+                stream_cancels: Mutex::new(HashMap::new()),
+                companion: companion_runtime.clone(),
+            };
+
+            app.manage(app_state);
+
+            // Position the main floating assistant panel cleanly on primary display
+            let saved_dock = database
+                .get_setting("panel_dock")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "left".to_string());
+            if let Some(main_win) = app.get_webview_window("main") {
+                let _ = window_utils::position_main_panel_dock(&main_win, &saved_dock);
+                let _ = main_win.set_always_on_top(true);
+
+                // If launched with --minimized (autostart) or --capture (pen button), keep main panel hidden initially
+                let launched_minimized = std::env::args().any(|a| a == "--minimized");
+                let launched_for_capture = std::env::args().any(|a| a == "--capture");
+                if launched_minimized || launched_for_capture {
+                    let _ = main_win.hide();
+                    if launched_for_capture {
+                        let handle = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_millis(550)).await;
+                            let _ = handle.emit("hotkey-capture-triggered", ());
+                        });
+                    }
+                } else {
+                    let _ = main_win.show();
+                }
+
+                // Closing the main panel hides it to tray instead of terminating the app
+                let win_clone = main_win.clone();
+                main_win.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = win_clone.hide();
+                    }
+                });
+            }
+
+            // Ensure overlay window starts hidden with explicit transparent clear color
+            if let Some(overlay) = app.get_webview_window("overlay") {
+                let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                let _ = overlay.hide();
+            }
+
+            // Register default global capture hotkey (Ctrl+Shift+` or saved hotkey)
+            // Migrate old Ctrl+Shift+Space default automatically so it never conflicts with YouTube/video players
+            let raw_saved_hotkey = database.get_setting("hotkey").ok().flatten();
+            let saved_hotkey = match raw_saved_hotkey.as_deref() {
+                None | Some("CommandOrControl+Shift+Space") => {
+                    let _ = database.set_setting("hotkey", "CommandOrControl+Shift+Backquote");
+                    "CommandOrControl+Shift+Backquote".to_string()
+                }
+                Some(s) => s.to_string(),
+            };
+            if !saved_hotkey.is_empty() {
+                let _ = app.global_shortcut().on_shortcut(
+                    saved_hotkey.as_str(),
+                    move |app_handle, _sc, event| {
+                        if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                            let _ = app_handle.emit("hotkey-capture-triggered", ());
+                        }
+                    },
+                );
+            }
+
+            // Auto-start Companion LAN Server if enabled in settings (default: enabled on port 17842)
+            let companion_enabled = database
+                .get_setting("companion_enabled")
+                .ok()
+                .flatten()
+                .map(|v| v == "true")
+                .unwrap_or(true);
+            let companion_port = database
+                .get_setting("companion_port")
+                .ok()
+                .flatten()
+                .and_then(|v| v.parse::<u16>().ok())
+                .unwrap_or(17842);
+            let companion_pin = database
+                .get_setting("companion_pin")
+                .ok()
+                .flatten()
+                .filter(|p| !p.trim().is_empty());
+
+            if companion_enabled {
+                let handle = app.handle().clone();
+                let db_clone = database.clone();
+                let rt_clone = companion_runtime.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = companion_server::start_server(
+                        handle,
+                        db_clone,
+                        rt_clone,
+                        companion_dist_dir,
+                        companion_port,
+                        companion_pin,
+                    )
+                    .await;
+                });
+            }
+
+            // Build System Tray menu
+            let item_open = MenuItem::with_id(app, "open", "Open SunSync", true, None::<&str>)?;
+            let item_region =
+                MenuItem::with_id(app, "capture_region", "Capture Region (Ctrl+Shift+`)", true, None::<&str>)?;
+            let item_full =
+                MenuItem::with_id(app, "capture_full", "Capture All Screens", true, None::<&str>)?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let item_settings =
+                MenuItem::with_id(app, "settings", "Settings & Companion QR", true, None::<&str>)?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let item_quit = MenuItem::with_id(app, "quit", "Quit SunSync", true, None::<&str>)?;
+
+            let tray_menu = Menu::with_items(
+                app,
+                &[
+                    &item_open,
+                    &item_region,
+                    &item_full,
+                    &sep1,
+                    &item_settings,
+                    &sep2,
+                    &item_quit,
+                ],
+            )?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .tooltip("SunSync — AI Study Assistant & Live Companion")
+                .on_menu_event(|app_handle, event| match event.id.as_ref() {
+                    "open" => {
+                        let _ = commands::show_main_panel(app_handle.clone());
+                    }
+                    "capture_region" => {
+                        let _ = app_handle.emit("hotkey-capture-triggered", ());
+                    }
+                    "capture_full" => {
+                        let _ = app_handle.emit("tray-capture-full", ());
+                    }
+                    "settings" => {
+                        let _ = commands::show_main_panel(app_handle.clone());
+                        let _ = app_handle.emit("open-settings", ());
+                    }
+                    "quit" => {
+                        app_handle.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let _ = commands::toggle_main_panel(tray.app_handle().clone());
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _tray = tray_builder.build(app)?;
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_app_runtime_info,
+            commands::show_main_panel,
+            commands::hide_main_panel,
+            commands::minimize_main_panel,
+            commands::toggle_main_panel,
+            commands::set_exclude_from_capture,
+            commands::set_panel_dock_position,
+            commands::start_resize_window,
+            commands::start_region_capture,
+            commands::capture_full_virtual_screen,
+            commands::complete_region_capture,
+            commands::cancel_region_capture,
+            commands::save_secret,
+            commands::delete_secret,
+            commands::has_secret,
+            commands::google_oauth_sign_in,
+            commands::google_oauth_status,
+            commands::google_oauth_sign_out,
+            commands::ai_proxy_request,
+            commands::ai_proxy_stream,
+            commands::ai_proxy_cancel,
+            commands::db_get_setting,
+            commands::db_set_setting,
+            commands::db_list_conversations,
+            commands::db_create_conversation,
+            commands::db_update_conversation,
+            commands::db_delete_conversation,
+            commands::db_get_messages,
+            commands::db_add_message,
+            commands::db_update_message_content,
+            commands::db_move_messages_to_new_chat,
+            commands::companion_get_status,
+            commands::companion_start,
+            commands::companion_stop,
+            commands::companion_broadcast_stream,
+            commands::get_autostart_enabled,
+            commands::set_autostart_enabled,
+            commands::register_capture_hotkey,
+            commands::detect_pen_hardware,
+            commands::setup_windows_pen_capture,
+            commands::open_windows_pen_settings,
+            commands::reveal_capture_helper,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running StudyLens AI");
+}

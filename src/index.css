@@ -1,0 +1,225 @@
+@import 'katex/dist/katex.min.css';
+@import 'highlight.js/styles/github-dark.min.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-surface: rgba(248, 250, 255, 0.9);
+  --bg-elevated: rgba(255, 255, 255, 0.72);
+  --bg-subtle: rgba(15, 23, 42, 0.05);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #94a3b8;
+  --border-color: rgba(15, 23, 42, 0.1);
+  --chat-font-size: 13px;
+  --chat-font-family: 'Inter', 'Heebo', 'Segoe UI', system-ui, -apple-system, sans-serif;
+}
+
+.dark {
+  --bg-surface: rgba(15, 19, 31, 0.86);
+  --bg-elevated: rgba(255, 255, 255, 0.055);
+  --bg-subtle: rgba(255, 255, 255, 0.08);
+  --text-primary: #f1f5f9;
+  --text-secondary: #a1aec4;
+  --text-muted: #64748b;
+  --border-color: rgba(255, 255, 255, 0.1);
+}
+
+/* Classic solid theme overrides (preserves the exact original solid dark & light design everywhere) */
+[data-ui-style='classic'] {
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-subtle: #f1f5f9;
+}
+
+.dark[data-ui-style='classic'] {
+  --bg-surface: #0f1117;
+  --bg-elevated: #161923;
+  --bg-subtle: #1e2230;
+  --border-color: rgba(255, 255, 255, 0.08);
+}
+
+.sunsync-glass-shell {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.93) 0%, rgba(242, 246, 255, 0.92) 100%);
+  backdrop-filter: blur(24px) saturate(145%);
+  box-shadow:
+    0 20px 52px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+.dark .sunsync-glass-shell {
+  background:
+    radial-gradient(ellipse 90% 42% at 50% -10%, rgba(99, 102, 241, 0.16), transparent 70%),
+    linear-gradient(160deg, rgba(22, 27, 44, 0.89) 0%, rgba(12, 15, 25, 0.93) 100%);
+  backdrop-filter: blur(26px) saturate(150%);
+  box-shadow:
+    0 26px 64px rgba(0, 0, 0, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button:not(:disabled),
+[role='button'],
+a[href],
+select:not(:disabled),
+input[type='checkbox']:not(:disabled),
+input[type='radio']:not(:disabled),
+input[type='range']:not(:disabled),
+label:has(input) {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* Prevents accidental blue text highlighting when scrolling the chat with a stylus/pen */
+.pen-no-select,
+.pen-no-select * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: 'Inter', 'Heebo', 'Segoe UI', system-ui, -apple-system, sans-serif;
+}
+
+/* Custom ultra-thin scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* KaTeX & RTL/LTR academic rendering polish */
+.studylens-prose {
+  font-family: var(--chat-font-family);
+  font-size: var(--chat-font-size);
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.studylens-user-text {
+  font-family: var(--chat-font-family);
+  font-size: var(--chat-font-size);
+  line-height: 1.55;
+}
+
+.studylens-prose p {
+  margin: 0.45em 0;
+}
+
+.studylens-prose p:first-child {
+  margin-top: 0;
+}
+
+.studylens-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.studylens-prose ul,
+.studylens-prose ol {
+  margin: 0.45em 0;
+  padding-inline-start: 1.35em;
+}
+
+.studylens-prose ul {
+  list-style-type: disc;
+}
+
+.studylens-prose ol {
+  list-style-type: decimal;
+}
+
+.studylens-prose li {
+  margin: 0.22em 0;
+}
+
+.studylens-prose h1,
+.studylens-prose h2,
+.studylens-prose h3 {
+  font-weight: 600;
+  margin-top: 0.8em;
+  margin-bottom: 0.35em;
+  line-height: 1.35;
+}
+
+.studylens-prose h1 {
+  font-size: 1.2em;
+}
+.studylens-prose h2 {
+  font-size: 1.1em;
+}
+.studylens-prose h3 {
+  font-size: 1.02em;
+}
+
+.studylens-prose blockquote {
+  border-inline-start: 3px solid #6366f1;
+  padding-inline-start: 0.85em;
+  margin: 0.6em 0;
+  opacity: 0.88;
+}
+
+.studylens-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.65em 0;
+  font-size: 0.85rem;
+}
+
+.studylens-prose th,
+.studylens-prose td {
+  border: 1px solid var(--border-color);
+  padding: 0.38em 0.6em;
+  text-align: start;
+}
+
+.studylens-prose th {
+  background: var(--bg-subtle);
+  font-weight: 600;
+}
+
+/* Keep KaTeX formulas strictly LTR inside RTL Hebrew paragraphs */
+.katex,
+.katex-display {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.45em 0.25em;
+  margin: 0.6em 0 !important;
+}
+
+/* Inline code */
+.studylens-prose :not(pre) > code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
+  font-size: 0.84em;
+  padding: 0.12em 0.38em;
+  border-radius: 5px;
+  background: rgba(99, 102, 241, 0.14);
+}

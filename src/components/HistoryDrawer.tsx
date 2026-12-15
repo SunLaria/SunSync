@@ -1,0 +1,244 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, Edit3, Folder, MessageSquare, Plus, Search, Trash2 } from 'lucide-react';
+import { STRINGS } from '@shared/i18n';
+import type { AppLanguage, ConversationRecord } from '@shared/types';
+import { useAppStore } from '@/store/useAppStore';
+
+function formatDayGroup(ts: number, lang: AppLanguage): string {
+  const th = STRINGS[lang].history;
+  const now = new Date();
+  const d = new Date(ts);
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startToday - startDay) / 86400000);
+  if (diffDays === 0) return th.today;
+  if (diffDays === 1) return th.yesterday;
+  if (diffDays < 7) return th.thisWeek;
+  return d.toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-US', {
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
+export const HistoryDrawer: React.FC = () => {
+  const {
+    settings,
+    historyOpen,
+    setHistoryOpen,
+    conversations,
+    activeConversationId,
+    selectConversation,
+    startNewConversation,
+    renameConversation,
+    deleteConversation,
+  } = useAppStore();
+
+  const t = STRINGS[settings.language];
+  const [query, setQuery] = useState('');
+  const [groupBy, setGroupBy] = useState<'topic' | 'date'>('topic');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.topic.toLowerCase().includes(q) ||
+        c.summary.toLowerCase().includes(q)
+    );
+  }, [conversations, query]);
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, ConversationRecord[]>();
+    for (const conv of filtered) {
+      const key =
+        groupBy === 'topic'
+          ? conv.topic || t.history.general
+          : formatDayGroup(conv.updatedAt, settings.language);
+      const list = map.get(key) ?? [];
+      list.push(conv);
+      map.set(key, list);
+    }
+    return Array.from(map.entries());
+  }, [filtered, groupBy, settings.language, t.history.general]);
+
+  if (!historyOpen) return null;
+
+  const commitEdit = async (id: string) => {
+    if (editTitle.trim()) {
+      await renameConversation(id, editTitle.trim());
+    }
+    setEditingId(null);
+  };
+
+  return (
+    <div dir={t.dir} className="absolute inset-0 z-40 flex bg-black/50 backdrop-blur-[2px]">
+      <div
+        className={`flex h-full w-[82%] max-w-[330px] flex-col border-e border-black/10 shadow-2xl dark:border-white/[0.14] ${
+          settings.uiStyle === 'classic'
+            ? 'bg-[#f8fafc] dark:bg-[#161923]'
+            : 'sunsync-glass-shell'
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-black/10 px-3.5 py-3 dark:border-white/10">
+          <span className="text-sm font-semibold text-ink">{t.history.title}</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={startNewConversation}
+              className="flex h-7 items-center gap-1 rounded-lg bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent-hover"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t.history.newBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryOpen(false)}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-secondary hover:bg-black/5 dark:hover:bg-white/10"
+              title={settings.language === 'he' ? 'חזור לצ׳אט' : 'Back to chat'}
+            >
+              {t.dir === 'rtl' ? (
+                <ArrowRight className="h-4 w-4" />
+              ) : (
+                <ArrowLeft className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Search & Grouping */}
+        <div className="space-y-2 border-b border-black/10 p-2.5 dark:border-white/10">
+          <div className="flex items-center gap-2 rounded-lg border border-black/10 bg-surface px-2.5 py-1.5 dark:border-white/10">
+            <Search className="h-3.5 w-3.5 text-ink-muted" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.history.searchPlaceholder}
+              className="w-full bg-transparent text-xs text-ink placeholder:text-ink-muted focus:outline-none"
+            />
+          </div>
+          <div className="flex gap-1 rounded-lg bg-surface p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setGroupBy('topic')}
+              className={`flex-1 rounded-md py-1 font-medium transition ${
+                groupBy === 'topic' ? 'bg-accent text-white' : 'text-ink-secondary'
+              }`}
+            >
+              {t.history.byTopic}
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupBy('date')}
+              className={`flex-1 rounded-md py-1 font-medium transition ${
+                groupBy === 'date' ? 'bg-accent text-white' : 'text-ink-secondary'
+              }`}
+            >
+              {t.history.byDate}
+            </button>
+          </div>
+        </div>
+
+        {/* Grouped List */}
+        <div className="flex-1 space-y-3 overflow-y-auto p-2.5">
+          {grouped.length === 0 ? (
+            <div className="py-10 text-center text-xs text-ink-muted">{t.history.empty}</div>
+          ) : (
+            grouped.map(([groupLabel, items]) => (
+              <div key={groupLabel}>
+                <div className="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-semibold text-ink-muted">
+                  <Folder className="h-3 w-3 text-accent" />
+                  <span>{groupLabel}</span>
+                </div>
+                <div className="space-y-1">
+                  {items.map((conv) => {
+                    const active = conv.id === activeConversationId;
+                    const isEditing = editingId === conv.id;
+                    return (
+                      <div
+                        key={conv.id}
+                        className={`group flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-2 transition ${
+                          active
+                            ? 'bg-accent-soft text-ink ring-1 ring-accent/40'
+                            : 'hover:bg-black/5 dark:hover:bg-white/5'
+                        }`}
+                      >
+                        {isEditing ? (
+                          <div className="flex flex-1 items-center gap-1">
+                            <input
+                              autoFocus
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') commitEdit(conv.id);
+                                if (e.key === 'Escape') setEditingId(null);
+                              }}
+                              className="w-full rounded bg-surface px-1.5 py-0.5 text-xs text-ink focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => commitEdit(conv.id)}
+                              className="text-emerald-400"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => selectConversation(conv.id)}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-start"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-medium text-ink">
+                                {conv.title}
+                              </div>
+                              <div className="text-[10px] text-ink-muted">
+                                {conv.topic} · {t.history.messagesCount(conv.messageCount)}
+                              </div>
+                            </div>
+                          </button>
+                        )}
+
+                        {!isEditing && (
+                          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingId(conv.id);
+                                setEditTitle(conv.title);
+                              }}
+                              className="rounded p-1 text-ink-secondary hover:text-ink"
+                              title={t.history.rename}
+                            >
+                              <Edit3 className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteConversation(conv.id)}
+                              className="rounded p-1 text-ink-secondary hover:text-rose-400"
+                              title={t.history.delete}
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {/* Click outside to dismiss */}
+      <div className="flex-1" onClick={() => setHistoryOpen(false)} />
+    </div>
+  );
+};

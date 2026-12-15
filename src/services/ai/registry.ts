@@ -1,0 +1,296 @@
+import type { AppSettings, ProviderId } from '@shared/types';
+import { AnthropicProvider } from './anthropic';
+import { GeminiProvider } from './gemini';
+import {
+  discoverModelsForProvider,
+  getEffectiveModels,
+  type DynamicModelMap,
+} from './modelDiscovery';
+import { OpenAICompatibleProvider } from './openai';
+import { HttpStatusError } from './transport';
+import {
+  isRetryableModelFailure,
+  PROVIDER_CATALOG,
+  type AICompletionResult,
+  type AIProvider,
+  type AIStreamRequest,
+  type ModelOption,
+} from './types';
+
+export function createAIProvider(providerId: ProviderId, settings: AppSettings): AIProvider {
+  switch (providerId) {
+    case 'gemini_oauth':
+      return new GeminiProvider('oauth', settings.googleOAuthClientId);
+    case 'gemini_apikey':
+      return new GeminiProvider('apikey');
+    case 'openai':
+      return new OpenAICompatibleProvider({
+        id: 'openai',
+        baseUrl: 'https://api.openai.com',
+        secretKey: 'openai_api_key',
+      });
+    case 'anthropic':
+      return new AnthropicProvider();
+    case 'openrouter':
+      return new OpenAICompatibleProvider({
+        id: 'openrouter',
+        baseUrl: 'https://openrouter.ai/api',
+        secretKey: 'openrouter_api_key',
+        extraHeaders: {
+          'HTTP-Referer': 'https://studylens.local',
+          'X-Title': 'StudyLens AI',
+        },
+      });
+    case 'deepseek':
+      return new OpenAICompatibleProvider({
+        id: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        secretKey: 'deepseek_api_key',
+      });
+    case 'ollama':
+      return new OpenAICompatibleProvider({
+        id: 'ollama',
+        baseUrl: settings.ollamaBaseUrl || 'http://127.0.0.1:11434',
+      });
+    case 'lmstudio':
+      return new OpenAICompatibleProvider({
+        id: 'lmstudio',
+        baseUrl: settings.lmStudioBaseUrl || 'http://127.0.0.1:1234',
+      });
+  }
+}
+
+export interface PriorityTestResult {
+  ok: boolean;
+  cancelled?: boolean;
+  selectedModel?: string;
+  selectedLabel?: string;
+  discoveredModels?: ModelOption[];
+  skippedCount: number;
+  message: string;
+}
+
+/**
+ * Fetches the latest live priority-ranked models for the provider, then walks from
+ * strongest (#1) down to simplest (#N) until a working model responds cleanly.
+ * Each model probe has a strict 6-second timeout, and `signal` cancels instantaneously.
+ */
+export async function findBestWorkingModel(params: {
+  providerId: ProviderId;
+  settings: AppSettings;
+  dynamicModels?: DynamicModelMap;
+  preferredFirstModel?: string;
+  signal?: AbortSignal;
+  onProgress?: (info: { modelId: string; label: string; index: number; total: number }) => void;
+}): Promise<PriorityTestResult> {
+  const { providerId, settings, dynamicModels, preferredFirstModel, signal, onProgress } = params;
+  const provider = createAIProvider(providerId, settings);
+  const meta = PROVIDER_CATALOG[providerId];
+  const isHe = settings.language === 'he';
+
+  const cancelledResult = (): PriorityTestResult => ({
+    ok: false,
+    cancelled: true,
+    skippedCount: 0,
+    message: isHe ? 'הבדיקה בוטלה.' : 'Connection test cancelled.',
+  });
+
+  if (signal?.aborted) return cancelledResult();
+
+  let liveDiscovered: ModelOption[] = [];
+  try {
+    liveDiscovered = await discoverModelsForProvider(providerId, settings, signal);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') return cancelledResult();
+  }
+
+  if (signal?.aborted) return cancelledResult();
+
+  const baseList =
+    liveDiscovered.length > 0
+      ? liveDiscovered
+      : getEffectiveModels(providerId, dynamicModels);
+
+  const ordered: Array<{ id: string; label: string }> = [];
+  const pushUnique = (id: string, label?: string) => {
+    if (!id || ordered.length >= 16 || ordered.some((x) => x.id === id)) return;
+    const found = baseList.find((m) => m.id === id) ?? meta.models.find((m) => m.id === id);
+    ordered.push({ id, label: label || found?.label || id });
+  };
+
+  if (preferredFirstModel) {
+    pushUnique(preferredFirstModel);
+  }
+  for (const m of baseList) {
+    pushUnique(m.id, m.label);
+  }
+  for (const m of meta.models) {
+    pushUnique(m.id, m.label);
+  }
+
+  const shortReason = (status?: number, msg?: string): string => {
+    if (status === 429) return '429 מכסה';
+    if (status === 503) return '503 עומס';
+    if (status === 404) return '404 לא זמין';
+    if (status === 403) return '403 חסום';
+    if (status) return `HTTP ${status}`;
+    if (msg?.includes('TIMEOUT')) return 'timeout';
+    return (msg || 'שגיאה').slice(0, 36);
+  };
+
+  // For local servers (Ollama / LM Studio), only probe once
+  if (meta.isLocal) {
+    const first = ordered[0];
+    onProgress?.({ modelId: first.id, label: first.label, index: 1, total: 1 });
+    try {
+      const res = await provider.testConnection(first.id, signal);
+      if (res.ok) {
+        return {
+          ok: true,
+          selectedModel: first.id,
+          selectedLabel: first.label,
+          discoveredModels: liveDiscovered.length > 0 ? liveDiscovered : undefined,
+          skippedCount: 0,
+          message: res.message,
+        };
+      }
+      return { ok: false, skippedCount: 0, message: res.message };
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return cancelledResult();
+      return { ok: false, skippedCount: 0, message: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  // Test in parallel batches of 3 in strict priority order (#1-#3, then #4-#6, etc.)
+  // so checking even 12+ models (including flash-lite) finishes 3x faster while always
+  // picking the highest-priority model that succeeded!
+  const BATCH_SIZE = 3;
+  const failures: string[] = [];
+  let skippedCount = 0;
+
+  for (let start = 0; start < ordered.length; start += BATCH_SIZE) {
+    if (signal?.aborted) return cancelledResult();
+
+    const batch = ordered.slice(start, start + BATCH_SIZE);
+    const batchLabels = batch.map((b) => b.label).join(' / ');
+    onProgress?.({
+      modelId: batch[0].id,
+      label: batchLabels,
+      index: Math.min(start + batch.length, ordered.length),
+      total: ordered.length,
+    });
+
+    const batchResults = await Promise.all(
+      batch.map(async (cand) => {
+        try {
+          const res = await provider.testConnection(cand.id, signal);
+          return { cand, res, aborted: false };
+        } catch (e) {
+          if (e instanceof DOMException && e.name === 'AbortError') {
+            return { cand, res: { ok: false, message: 'ABORTED' }, aborted: true };
+          }
+          return {
+            cand,
+            res: { ok: false, message: e instanceof Error ? e.message : String(e) },
+            aborted: false,
+          };
+        }
+      })
+    );
+
+    if (signal?.aborted || batchResults.some((r) => r.aborted)) {
+      return cancelledResult();
+    }
+
+    // Fail fast if any probe confirmed an invalid API key
+    const authErr = batchResults.find((r) => r.res.isAuthError);
+    if (authErr) {
+      return {
+        ok: false,
+        skippedCount,
+        message: isHe
+          ? `מפתח ה-API או ההרשאה אינם תקינים (${authErr.res.message})`
+          : `Invalid API key or credentials (${authErr.res.message})`,
+      };
+    }
+
+    // Pick the highest-priority model in this batch that succeeded!
+    for (const item of batchResults) {
+      if (item.res.ok) {
+        const msg =
+          skippedCount > 0
+            ? isHe
+              ? `נמצא מודל זמין: ${item.cand.label} (דולגו ${skippedCount} מודלים עמוסים/מוגבלים)`
+              : `Connected to ${item.cand.label} (skipped ${skippedCount} busy/restricted models)`
+            : isHe
+              ? `מחובר בהצלחה ל-${item.cand.label}`
+              : `Connected to ${item.cand.label}`;
+
+        return {
+          ok: true,
+          selectedModel: item.cand.id,
+          selectedLabel: item.cand.label,
+          discoveredModels: liveDiscovered.length > 0 ? liveDiscovered : undefined,
+          skippedCount,
+          message: msg,
+        };
+      }
+      skippedCount++;
+      failures.push(`${item.cand.label}: ${shortReason(item.res.status, item.res.message)}`);
+    }
+  }
+
+  return {
+    ok: false,
+    discoveredModels: liveDiscovered.length > 0 ? liveDiscovered : undefined,
+    skippedCount,
+    message: isHe
+      ? `כל ${ordered.length} המודלים נכשלו כרגע (${failures.slice(0, 4).join(' · ')})`
+      : `All ${ordered.length} models failed (${failures.slice(0, 4).join(' · ')})`,
+  };
+}
+
+/**
+ * Universal streaming wrapper that walks down the provider's live priority model list
+ * (strongest -> simplest) whenever the active model hits 503/429/404/403/529.
+ */
+export async function streamWithPriorityFallback(
+  providerId: ProviderId,
+  settings: AppSettings,
+  req: AIStreamRequest,
+  dynamicModels?: DynamicModelMap
+): Promise<AICompletionResult> {
+  const provider = createAIProvider(providerId, settings);
+  const models = getEffectiveModels(providerId, dynamicModels);
+
+  const priorityIds: string[] = [req.model];
+  for (const m of models) {
+    if (!priorityIds.includes(m.id)) {
+      priorityIds.push(m.id);
+    }
+  }
+
+  let lastError: unknown;
+  for (let i = 0; i < priorityIds.length; i++) {
+    const model = priorityIds[i];
+    if (i > 0) {
+      req.onModelFallback?.(priorityIds[i - 1], model);
+    }
+    try {
+      return await provider.streamChat({ ...req, model });
+    } catch (err) {
+      lastError = err;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
+      const canRetry =
+        err instanceof HttpStatusError && isRetryableModelFailure(err.status, err.message);
+      if (canRetry && i < priorityIds.length - 1) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError ?? new Error('AI streaming failed across all priority models');
+}

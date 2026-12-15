@@ -1,0 +1,9 @@
+{
+  "name": "SunSync Companion",
+  "short_name": "SunSync",
+  "description": "Live synced AI study notes & lecture chat companion",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0d0f14",
+  "theme_color": "#0d0f14"
+}

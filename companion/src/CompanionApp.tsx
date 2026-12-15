@@ -1,0 +1,805 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUp,
+  Check,
+  Copy,
+  Folder,
+  Lock,
+  Menu,
+  MessageSquare,
+  RotateCw,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type {
+  AppLanguage,
+  CompanionWsMessage,
+  ConversationRecord,
+  MessageRecord,
+} from '@shared/types';
+import { applyDocumentLanguage } from '@shared/i18n';
+import { copyTextToClipboard } from '@shared/clipboard';
+import { usePenScroll } from '@shared/usePenScroll';
+import { ImageLightbox } from '@/components/ImageLightbox';
+import { MarkdownRenderer } from '@/components/MarkdownRenderer';
+
+export const CompanionApp: React.FC = () => {
+  const [lang, setLang] = useState<AppLanguage>(() => {
+    const saved = localStorage.getItem('studylens_companion_lang');
+    return saved === 'en' ? 'en' : 'he';
+  });
+  const [uiStyle, setUiStyle] = useState<'glass' | 'classic'>(() => {
+    const saved = localStorage.getItem('sunsync_companion_style');
+    return saved === 'classic' ? 'classic' : 'glass';
+  });
+  const isHe = lang === 'he';
+  const dir = isHe ? 'rtl' : 'ltr';
+
+  useEffect(() => {
+    localStorage.setItem('sunsync_companion_style', uiStyle);
+  }, [uiStyle]);
+
+  useEffect(() => {
+    localStorage.setItem('studylens_companion_lang', lang);
+    applyDocumentLanguage(lang);
+  }, [lang]);
+  const [pin, setPin] = useState<string>(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlPin = params.get('pin');
+    if (urlPin) {
+      sessionStorage.setItem('studylens_companion_pin', urlPin);
+      return urlPin;
+    }
+    return sessionStorage.getItem('studylens_companion_pin') || '';
+  });
+  const [pinRequired, setPinRequired] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+
+  const [connected, setConnected] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [search, setSearch] = useState('');
+
+  const [conversations, setConversations] = useState<ConversationRecord[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<MessageRecord[]>([]);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
+  const [followUp, setFollowUp] = useState('');
+  const [sendingFollowUp, setSendingFollowUp] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [fontSize, setFontSize] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('studylens_companion_fontsize'));
+    return saved >= 11 && saved <= 20 ? saved : 14;
+  });
+  const [fontZoomBadge, setFontZoomBadge] = useState<number | null>(null);
+  const fontZoomTimerRef = useRef<number | null>(null);
+
+  const adjustCompanionFont = (next: number) => {
+    const clamped = Math.max(11, Math.min(20, next));
+    setFontSize(clamped);
+    setFontZoomBadge(clamped);
+    if (fontZoomTimerRef.current) window.clearTimeout(fontZoomTimerRef.current);
+    fontZoomTimerRef.current = window.setTimeout(() => setFontZoomBadge(null), 1100);
+  };
+
+  useEffect(() => {
+    localStorage.setItem('studylens_companion_fontsize', String(fontSize));
+    document.documentElement.style.setProperty('--chat-font-size', `${fontSize}px`);
+  }, [fontSize]);
+
+  const activeIdRef = useRef<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers } =
+    usePenScroll(scrollRef);
+
+  activeIdRef.current = activeId;
+
+  const authHeaders = useCallback((): Record<string, string> => {
+    return pin ? { 'x-companion-pin': pin } : {};
+  }, [pin]);
+
+  const fetchConversations = useCallback(async () => {
+    const res = await fetch('/api/conversations', { headers: authHeaders() });
+    if (res.status === 401) {
+      setPinRequired(true);
+      setPinError('נדרש קוד PIN תקף כדי להתחבר');
+      return;
+    }
+    if (!res.ok) return;
+    setPinRequired(false);
+    setPinError(null);
+    const list = (await res.json()) as ConversationRecord[];
+    setConversations(list);
+    if (!activeIdRef.current && list.length > 0) {
+      setActiveId(list[0].id);
+    }
+  }, [authHeaders]);
+
+  const fetchMessages = useCallback(
+    async (convId: string) => {
+      const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}/messages`, {
+        headers: authHeaders(),
+      });
+      if (!res.ok) return;
+      const msgs = (await res.json()) as MessageRecord[];
+      setMessages(msgs);
+    },
+    [authHeaders]
+  );
+
+  // Initial load + PIN check
+  useEffect(() => {
+    fetchConversations().catch(() => {});
+  }, [fetchConversations]);
+
+  // Load messages when active conversation changes
+  useEffect(() => {
+    if (activeId) {
+      fetchMessages(activeId).catch(() => {});
+    } else {
+      setMessages([]);
+    }
+  }, [activeId, fetchMessages]);
+
+  // Auto-scroll on new messages / streaming tokens
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: streamingMsgId ? 'auto' : 'smooth' });
+  }, [messages, streamingMsgId]);
+
+  // Resilient WebSocket live sync connection to PC
+  useEffect(() => {
+    if (pinRequired) return;
+
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let closedByUnmount = false;
+
+    const connect = () => {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const qs = pin ? `?pin=${encodeURIComponent(pin)}` : '';
+      ws = new WebSocket(`${proto}//${window.location.host}/ws${qs}`);
+
+      ws.onopen = () => {
+        setConnected(true);
+        fetchConversations().catch(() => {});
+        if (activeIdRef.current) {
+          fetchMessages(activeIdRef.current).catch(() => {});
+        }
+      };
+
+      ws.onmessage = (ev) => {
+        try {
+          const evt = JSON.parse(ev.data) as CompanionWsMessage;
+          switch (evt.type) {
+            case 'conversations_updated':
+              fetchConversations().catch(() => {});
+              break;
+
+            case 'message_added': {
+              const targetConv = evt.conversation_id;
+              if (targetConv && targetConv !== activeIdRef.current) {
+                setActiveId(targetConv);
+              } else if (targetConv && targetConv === activeIdRef.current && evt.message) {
+                setMessages((prev) =>
+                  prev.some((m) => m.id === evt.message!.id) ? prev : [...prev, evt.message!]
+                );
+              }
+              break;
+            }
+
+            case 'stream_start': {
+              const targetConv = evt.conversation_id;
+              if (targetConv && targetConv !== activeIdRef.current) {
+                setActiveId(targetConv);
+              }
+              if (evt.message_id) {
+                setStreamingMsgId(evt.message_id);
+                // Clear existing text when regenerating an assistant message
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === evt.message_id ? { ...m, content: '' } : m))
+                );
+              }
+              break;
+            }
+
+            case 'stream_delta': {
+              if (
+                evt.conversation_id === activeIdRef.current &&
+                evt.message_id &&
+                evt.delta
+              ) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === evt.message_id ? { ...m, content: m.content + evt.delta } : m
+                  )
+                );
+              }
+              break;
+            }
+
+            case 'stream_end': {
+              setStreamingMsgId(null);
+              if (
+                evt.conversation_id === activeIdRef.current &&
+                evt.message_id &&
+                typeof evt.content === 'string'
+              ) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === evt.message_id ? { ...m, content: evt.content! } : m
+                  )
+                );
+              }
+              fetchConversations().catch(() => {});
+              break;
+            }
+          }
+        } catch {
+          // ignore malformed WS frames
+        }
+      };
+
+      ws.onclose = () => {
+        setConnected(false);
+        if (!closedByUnmount) {
+          reconnectTimer = window.setTimeout(connect, 2200);
+        }
+      };
+
+      ws.onerror = () => {
+        ws?.close();
+      };
+    };
+
+    connect();
+
+    return () => {
+      closedByUnmount = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, [fetchConversations, fetchMessages, pin, pinRequired]);
+
+  const groupedConversations = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const filtered = q
+      ? conversations.filter(
+          (c) =>
+            c.title.toLowerCase().includes(q) ||
+            c.topic.toLowerCase().includes(q) ||
+            c.summary.toLowerCase().includes(q)
+        )
+      : conversations;
+
+    const map = new Map<string, ConversationRecord[]>();
+    for (const c of filtered) {
+      const key = c.topic || 'כללי';
+      const arr = map.get(key) ?? [];
+      arr.push(c);
+      map.set(key, arr);
+    }
+    return Array.from(map.entries());
+  }, [conversations, search]);
+
+  const activeConv = conversations.find((c) => c.id === activeId) ?? null;
+
+  const handlePinSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = pinInput.trim();
+    sessionStorage.setItem('studylens_companion_pin', cleaned);
+    setPin(cleaned);
+    setPinRequired(false);
+  };
+
+  const handleSendFollowUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeId || !followUp.trim() || sendingFollowUp) return;
+    const text = followUp.trim();
+    setFollowUp('');
+    setSendingFollowUp(true);
+    try {
+      await fetch(`/api/conversations/${encodeURIComponent(activeId)}/followup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ prompt: text }),
+      });
+    } finally {
+      setSendingFollowUp(false);
+    }
+  };
+
+  const handleCopyMessage = (msgId: string, content: string) => {
+    void copyTextToClipboard(content).then((ok) => {
+      if (ok) {
+        setCopiedMsgId(msgId);
+        setTimeout(() => setCopiedMsgId((prev) => (prev === msgId ? null : prev)), 1700);
+      }
+    });
+  };
+
+  const handleRegenerateMessage = async (msgId: string) => {
+    if (!activeId || !connected || streamingMsgId) return;
+    await fetch(`/api/conversations/${encodeURIComponent(activeId)}/regenerate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify({ messageId: msgId }),
+    });
+  };
+
+  if (pinRequired) {
+    return (
+      <div
+        dir={dir}
+        className="flex min-h-screen items-center justify-center bg-[#0d0f14] p-4 text-slate-100"
+      >
+        <form
+          onSubmit={handlePinSubmit}
+          className="w-full max-w-xs space-y-4 rounded-2xl border border-white/10 bg-[#151924] p-6 shadow-2xl"
+        >
+          <div className="flex items-center gap-2 text-indigo-400">
+            <Lock className="h-5 w-5" />
+            <h1 className="text-base font-semibold text-white">SunSync Companion</h1>
+          </div>
+          <p className="text-xs text-slate-400">
+            {isHe
+              ? 'הזן את קוד ה-PIN שהגדרת במחשב כדי לצפות בשיחות המסונכרנות.'
+              : 'Enter the PIN configured on your PC to view synced chats.'}
+          </p>
+          <input
+            type="password"
+            dir="ltr"
+            autoFocus
+            value={pinInput}
+            onChange={(e) => setPinInput(e.target.value)}
+            placeholder="PIN..."
+            className="w-full rounded-xl border border-white/10 bg-[#0d0f14] px-3 py-2.5 text-center text-sm tracking-widest text-white focus:border-indigo-500 focus:outline-none"
+          />
+          {pinError && <div className="text-xs text-rose-400">{pinError}</div>}
+          <button
+            type="submit"
+            className="w-full rounded-xl bg-indigo-500 py-2.5 text-sm font-medium text-white hover:bg-indigo-600"
+          >
+            {isHe ? 'התחבר למחשב' : 'Connect to PC'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      dir={dir}
+      data-ui-style={uiStyle}
+      style={
+        uiStyle === 'classic'
+          ? { background: '#0d0f14' }
+          : {
+              background:
+                'radial-gradient(ellipse 90% 40% at 50% -10%, rgba(99, 102, 241, 0.16), transparent 65%), linear-gradient(160deg, #131826 0%, #0b0e17 100%)',
+            }
+      }
+      className="flex h-full w-full overflow-hidden text-slate-100"
+    >
+      {/* Desktop/Tablet Sidebar + Mobile Slide-over */}
+      <aside
+        className={`fixed inset-y-0 start-0 z-30 flex w-72 flex-col border-e border-white/[0.09] transition-transform md:static md:translate-x-0 ${
+          uiStyle === 'classic'
+            ? 'bg-[#131722]'
+            : 'bg-[#121728]/88 backdrop-blur-2xl'
+        } ${
+          sidebarOpen ? 'translate-x-0' : isHe ? 'translate-x-full' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-14 items-center justify-between border-b border-white/[0.08] px-4">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-indigo-400" />
+            <span className="text-sm font-bold tracking-tight">SunSync</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 md:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="border-b border-white/10 p-3">
+          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0d0f14] px-3 py-2">
+            <Search className="h-3.5 w-3.5 text-slate-500" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={isHe ? 'חיפוש נושא או שיחה...' : 'Search topic or chat...'}
+              className="w-full bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="companion-scroll flex-1 space-y-4 p-3">
+          {groupedConversations.length === 0 ? (
+            <div className="py-12 text-center text-xs text-slate-500">
+              {isHe ? 'אין עדיין שיחות מסונכרנות מהמחשב.' : 'No synced conversations yet.'}
+            </div>
+          ) : (
+            groupedConversations.map(([topic, items]) => (
+              <div key={topic}>
+                <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-semibold text-slate-400">
+                  <Folder className="h-3.5 w-3.5 text-indigo-400" />
+                  <span>{topic}</span>
+                </div>
+                <div className="space-y-1">
+                  {items.map((conv) => {
+                    const active = conv.id === activeId;
+                    return (
+                      <button
+                        key={conv.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveId(conv.id);
+                          setSidebarOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition ${
+                          active
+                            ? 'bg-indigo-500/20 text-white ring-1 ring-indigo-500/50'
+                            : 'text-slate-300 hover:bg-white/5'
+                        }`}
+                      >
+                        <MessageSquare className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium">{conv.title}</div>
+                          <div className="text-[10px] text-slate-400">
+                            {isHe ? `${conv.messageCount} הודעות` : `${conv.messageCount} msgs`} ·{' '}
+                            {new Date(conv.updatedAt).toLocaleTimeString(isHe ? 'he-IL' : 'en-US', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="border-t border-white/[0.08] p-3">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>{isHe ? 'ערכת עיצוב' : 'UI Style'}</span>
+            <div className="flex rounded-lg bg-white/5 p-0.5">
+              <button
+                type="button"
+                onClick={() => setUiStyle('glass')}
+                className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition ${
+                  uiStyle === 'glass' ? 'bg-indigo-500 text-white' : 'text-slate-400'
+                }`}
+              >
+                {isHe ? 'זכוכית' : 'Glass'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setUiStyle('classic')}
+                className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition ${
+                  uiStyle === 'classic' ? 'bg-indigo-500 text-white' : 'text-slate-400'
+                }`}
+              >
+                {isHe ? 'קלאסי' : 'Classic'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile backdrop */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-20 bg-black/60 md:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      {/* Main Synced Chat Area */}
+      <main className="flex min-w-0 flex-1 flex-col">
+        <header
+          className={`flex h-14 shrink-0 items-center justify-between gap-2 border-b px-3 ${
+            uiStyle === 'classic'
+              ? 'border-white/10 bg-[#131722]'
+              : 'border-white/[0.08] bg-white/[0.04] backdrop-blur-2xl'
+          }`}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="shrink-0 rounded-lg p-1.5 text-slate-300 hover:bg-white/10 md:hidden"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold">
+                {activeConv ? activeConv.title : 'SunSync Companion'}
+              </div>
+              {activeConv && (
+                <div className="truncate text-[11px] text-indigo-300">{activeConv.topic}</div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              dir="ltr"
+              className="flex items-center gap-0.5 rounded-full border border-white/10 bg-white/5 px-1 py-0.5 text-[11px]"
+            >
+              <button
+                type="button"
+                disabled={fontSize <= 11}
+                onClick={() => adjustCompanionFont(fontSize - 1)}
+                className="flex h-5 w-5 items-center justify-center rounded-full text-xs text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-35"
+                title={isHe ? 'הקטן פונט' : 'Decrease font'}
+              >
+                -
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustCompanionFont(14)}
+                className={`flex h-5 min-w-[20px] items-center justify-center rounded-full px-1 text-[11px] font-semibold transition ${
+                  fontZoomBadge !== null
+                    ? 'font-mono text-indigo-300'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+                title={isHe ? 'אפס גודל פונט' : 'Reset font size'}
+              >
+                {fontZoomBadge !== null ? fontZoomBadge : 'A'}
+              </button>
+              <button
+                type="button"
+                disabled={fontSize >= 20}
+                onClick={() => adjustCompanionFont(fontSize + 1)}
+                className="flex h-5 w-5 items-center justify-center rounded-full text-xs text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-35"
+                title={isHe ? 'הגדל פונט' : 'Increase font'}
+              >
+                +
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setLang((l) => (l === 'he' ? 'en' : 'he'))}
+              className="rounded-full bg-white/5 px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-white/10"
+              title="Switch language / החלף שפה"
+            >
+              {isHe ? 'EN' : 'עברית'}
+            </button>
+
+            <button
+              type="button"
+              dir="ltr"
+              onClick={() => {
+                fetchConversations().catch(() => {});
+                if (activeId) fetchMessages(activeId).catch(() => {});
+              }}
+              title={
+                connected
+                  ? isHe
+                    ? 'מחובר למחשב בזמן אמת — לחץ לרענון'
+                    : 'Live synced with PC — tap to refresh'
+                  : isHe
+                    ? 'מנותק מהמחשב — לחץ לניסיון חיבור'
+                    : 'Disconnected — tap to reconnect'
+              }
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wider transition active:scale-95 ${
+                connected
+                  ? 'bg-rose-500/20 text-rose-400 ring-1 ring-rose-500/50 hover:bg-rose-500/30'
+                  : 'bg-white/5 text-slate-500 ring-1 ring-white/10 hover:bg-white/10'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  connected ? 'animate-pulse bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.9)]' : 'bg-slate-500'
+                }`}
+              />
+              <span>LIVE</span>
+            </button>
+          </div>
+        </header>
+
+        {penSelectMode && (
+          <div className="flex items-center justify-between gap-2 border-b border-indigo-400/30 bg-indigo-500/15 px-3.5 py-1.5 text-[11px] text-indigo-200">
+            <span>
+              {isHe
+                ? 'מצב סימון טקסט בעט פעיל — סמן טקסט להעתקה'
+                : 'Pen text-select mode active — drag to highlight'}
+            </span>
+            <button
+              type="button"
+              onClick={exitPenSelectMode}
+              className="rounded-md bg-indigo-500 px-2 py-0.5 text-[10.5px] font-medium text-white"
+            >
+              {isHe ? 'חזור לגלילה' : 'Back to scroll'}
+            </button>
+          </div>
+        )}
+
+        {/* Messages */}
+        <div
+          ref={scrollRef}
+          {...penHandlers}
+          className={`companion-scroll flex-1 space-y-4 px-4 py-4 md:px-8 ${
+            penLockNoSelect ? 'pen-no-select' : ''
+          }`}
+        >
+          {!activeConv ? (
+            <div className="flex h-full flex-col items-center justify-center text-center text-slate-400">
+              <Sparkles className="mb-3 h-10 w-10 text-indigo-400/70" />
+              <div className="text-base font-semibold text-slate-200">
+                {isHe ? 'מחובר למחשב — ממתין ללכידה הבאה' : 'Connected to PC — waiting for next capture'}
+              </div>
+              <p className="mt-1.5 max-w-sm text-xs leading-relaxed">
+                {isHe
+                  ? 'ברגע שתצלם שקף במחשב, התשובה תופיע כאן בזמן אמת (גם אם בחרת להשאיר את הפאנל במחשב מוסתר).'
+                  : 'As soon as you capture a slide on your PC, the answer streams here live (even when the PC overlay stays hidden).'}
+              </p>
+            </div>
+          ) : (
+            messages.map((msg) => {
+              const isUser = msg.role === 'user';
+              const isLive = msg.id === streamingMsgId;
+              return (
+                <div
+                  key={msg.id}
+                  className={`mx-auto flex max-w-3xl flex-col ${
+                    isUser ? 'items-start' : 'items-end'
+                  }`}
+                >
+                  {isUser ? (
+                    <div className="max-w-[90%] space-y-2">
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {msg.attachments.map((att) => {
+                            const src = att.dataBase64
+                              ? `data:${att.mimeType};base64,${att.dataBase64}`
+                              : `/api/attachments/${att.id}${pin ? `?pin=${encodeURIComponent(pin)}` : ''}`;
+                            return (
+                              <button
+                                key={att.id}
+                                type="button"
+                                onClick={() => setLightboxSrc(src)}
+                                className="overflow-hidden rounded-2xl border border-white/[0.12] bg-white/[0.04] p-1.5 text-start shadow-md transition hover:border-indigo-400/50"
+                              >
+                                <div className="overflow-hidden rounded-xl bg-white/95">
+                                  <img
+                                    src={src}
+                                    alt="Captured slide"
+                                    className="max-h-48 max-w-full object-contain"
+                                  />
+                                </div>
+                                <div className="mt-1 px-1 text-[10px] text-slate-400">
+                                  {isHe ? 'נלכד מהמחשב · לחץ להגדלה' : 'Captured from PC · tap to zoom'}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {msg.content && (
+                        <div className="inline-block rounded-2xl rounded-ss-sm bg-gradient-to-br from-indigo-500 to-violet-600 px-3.5 py-2.5 text-white shadow-md shadow-indigo-500/20">
+                          <p dir="auto" className="studylens-user-text whitespace-pre-wrap">
+                            {msg.content}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className={
+                        uiStyle === 'classic'
+                          ? 'w-full rounded-2xl rounded-se-sm border border-white/10 bg-[#151924] px-4 py-3 text-slate-100'
+                          : 'w-full px-0.5 py-1 text-slate-100'
+                      }
+                    >
+                      <MarkdownRenderer content={msg.content || '...'} />
+                      {isLive && (
+                        <span className="mt-1 inline-block h-3.5 w-1.5 animate-pulse rounded-sm bg-indigo-400" />
+                      )}
+                    </div>
+                  )}
+
+                  {/* Crisp Glass Pill Copy & Retry Action Bar */}
+                  {!isLive && msg.content && (
+                    <div
+                      className={`mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400 ${
+                        isUser
+                          ? 'px-1'
+                          : 'w-full justify-between border-b border-white/[0.07] pb-3.5'
+                      }`}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyMessage(msg.id, msg.content)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-slate-300 transition hover:border-indigo-400/40 hover:bg-white/[0.09] hover:text-white"
+                        >
+                          {copiedMsgId === msg.id ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                              <span className="text-emerald-400">
+                                {isHe ? 'הועתק' : 'Copied'}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>{isHe ? 'העתק' : 'Copy'}</span>
+                            </>
+                          )}
+                        </button>
+
+                        {!isUser && (
+                          <button
+                            type="button"
+                            disabled={!connected || Boolean(streamingMsgId)}
+                            onClick={() => handleRegenerateMessage(msg.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-slate-300 transition hover:border-indigo-400/40 hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
+                          >
+                            <RotateCw className="h-3.5 w-3.5" />
+                            <span>{isHe ? 'ניסיון חוזר' : 'Retry'}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {!isUser && msg.modelUsed && (
+                        <span dir="ltr" className="truncate font-mono text-[10px] opacity-70">
+                          {msg.modelUsed}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Send follow-up from Companion back to PC */}
+        {activeConv && (
+          <form
+            onSubmit={handleSendFollowUp}
+            className="shrink-0 border-t border-white/[0.07] bg-white/[0.02] p-3 backdrop-blur-xl"
+          >
+            <div className="mx-auto flex max-w-3xl items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] p-1.5 shadow-inner focus-within:border-indigo-400/60 focus-within:ring-2 focus-within:ring-indigo-500/20">
+              <input
+                type="text"
+                dir={followUp ? 'auto' : dir}
+                value={followUp}
+                onChange={(e) => setFollowUp(e.target.value)}
+                placeholder={
+                  isHe
+                    ? 'שלח שאלת המשך מהמכשיר למחשב...'
+                    : 'Send a follow-up question to PC...'
+                }
+                className="flex-1 bg-transparent px-2.5 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!followUp.trim() || sendingFollowUp || !connected}
+                className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-500 text-white transition hover:bg-indigo-600 disabled:opacity-40"
+              >
+                <ArrowUp className="h-4 w-4" />
+              </button>
+            </div>
+          </form>
+        )}
+      </main>
+
+      <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+    </div>
+  );
+};

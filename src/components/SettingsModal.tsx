@@ -1,0 +1,1536 @@
+import React, { useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  Globe,
+  KeyRound,
+  Layers,
+  Loader2,
+  LogOut,
+  Monitor,
+  PenTool,
+  Plus,
+  RefreshCw,
+  Shield,
+  Sliders,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  Wifi,
+  XCircle,
+  Zap,
+} from 'lucide-react';
+import { STRINGS } from '@shared/i18n';
+import { copyTextToClipboard } from '@shared/clipboard';
+import type {
+  ChatFontFamily,
+  PenHardwareInfo,
+  ProviderId,
+  QuickActionItem,
+} from '@shared/types';
+import { tauriApi } from '@/lib/tauri';
+import { getEffectiveModels } from '@/services/ai/modelDiscovery';
+import { findBestWorkingModel } from '@/services/ai/registry';
+import { PROVIDER_CATALOG } from '@/services/ai/types';
+import { useAppStore } from '@/store/useAppStore';
+
+type TabId = 'providers' | 'companion' | 'capture' | 'pen' | 'general';
+
+const ToggleSwitch: React.FC<{
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  ariaLabel?: string;
+}> = ({ checked, onChange, ariaLabel }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={ariaLabel}
+    dir="ltr"
+    onClick={() => onChange(!checked)}
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors duration-200 ${
+      checked
+        ? 'bg-gradient-to-r from-indigo-500 to-violet-500 shadow-[0_0_12px_rgba(99,102,241,0.4)]'
+        : 'bg-black/20 dark:bg-white/15'
+    }`}
+  >
+    <span
+      className={`inline-block h-5 w-5 rounded-full bg-white shadow-md transition-transform duration-200 ${
+        checked ? 'translate-x-5' : 'translate-x-0'
+      }`}
+    />
+  </button>
+);
+
+export const SettingsModal: React.FC = () => {
+  const {
+    settings,
+    dynamicModels,
+    modelsSyncing,
+    syncModels,
+    setProviderDiscoveredModels,
+    settingsOpen,
+    settingsInitialTab,
+    closeSettings,
+    updateSettings,
+    googleAuth,
+    refreshGoogleAuth,
+    companionStatus,
+    runtimeInfo,
+  } = useAppStore();
+
+  const t = STRINGS[settings.language];
+  const s = t.settings;
+  const isHe = settings.language === 'he';
+
+  const [tab, setTab] = useState<TabId>(settingsInitialTab);
+  const [secretInput, setSecretInput] = useState('');
+  const [hasKeyMap, setHasKeyMap] = useState<Record<string, boolean>>({});
+  const [googleClientSecret, setGoogleClientSecret] = useState('');
+  const [oauthLoading, setOauthLoading] = useState(false);
+  const [oauthError, setOauthError] = useState<string | null>(null);
+  const [testState, setTestState] = useState<{ loading: boolean; ok?: boolean; msg?: string }>({
+    loading: false,
+  });
+  const testAbortRef = useRef<AbortController | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [portDraft, setPortDraft] = useState(String(settings.companionPort));
+  const [pinDraft, setPinDraft] = useState(settings.companionPin);
+
+  // Native Windows Pen / Stylus detection state
+  const [penInfo, setPenInfo] = useState<PenHardwareInfo | null>(null);
+  const [stylusSeenLive, setStylusSeenLive] = useState(false);
+  const [penSetupLoading, setPenSetupLoading] = useState(false);
+  const [penSetupFeedback, setPenSetupFeedback] = useState<{
+    ok: boolean;
+    msg: string;
+    helperPath?: string;
+  } | null>(null);
+  const [copiedPenPath, setCopiedPenPath] = useState(false);
+  const [copiedHotkey, setCopiedHotkey] = useState(false);
+
+  // Also detect if user ever interacts with a stylus live
+  useEffect(() => {
+    const onPointer = (e: PointerEvent) => {
+      if (e.pointerType === 'pen') {
+        setStylusSeenLive(true);
+      }
+    };
+    window.addEventListener('pointerdown', onPointer, { passive: true });
+    return () => window.removeEventListener('pointerdown', onPointer);
+  }, []);
+
+  useEffect(() => {
+    if (settingsOpen) {
+      setTab(settingsInitialTab);
+      setPortDraft(String(settings.companionPort));
+      setPinDraft(settings.companionPin);
+      setPenSetupFeedback(null);
+      refreshSecretStatus();
+      tauriApi
+        .detectPenHardware()
+        .then((info) => setPenInfo(info))
+        .catch(() => {});
+    }
+  }, [settingsOpen, settingsInitialTab]);
+
+  useEffect(() => {
+    if (!settingsOpen || !companionStatus.url) return;
+    QRCode.toDataURL(companionStatus.url, {
+      width: 180,
+      margin: 1,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then(setQrDataUrl)
+      .catch(() => setQrDataUrl(''));
+  }, [settingsOpen, companionStatus.url]);
+
+  const refreshSecretStatus = async () => {
+    const keys = [
+      'gemini_api_key',
+      'openai_api_key',
+      'anthropic_api_key',
+      'openrouter_api_key',
+      'deepseek_api_key',
+    ];
+    const entries = await Promise.all(
+      keys.map(async (k) => [k, await tauriApi.hasSecret(k)] as const)
+    );
+    setHasKeyMap(Object.fromEntries(entries));
+  };
+
+  if (!settingsOpen) return null;
+
+  const penDetected = Boolean(penInfo?.detected || stylusSeenLive);
+  const activeMeta = PROVIDER_CATALOG[settings.activeProvider];
+  const activeModels = getEffectiveModels(settings.activeProvider, dynamicModels);
+  const companionOnly = settings.companionPcBehavior === 'companion_only';
+
+  const handleSaveApiKey = async () => {
+    if (!activeMeta.secretKey || !secretInput.trim()) return;
+    await tauriApi.saveSecret(activeMeta.secretKey, secretInput.trim());
+    setSecretInput('');
+    await refreshSecretStatus();
+    await syncModels(settings.activeProvider);
+  };
+
+  const handleDeleteApiKey = async () => {
+    if (!activeMeta.secretKey) return;
+    await tauriApi.deleteSecret(activeMeta.secretKey);
+    await refreshSecretStatus();
+  };
+
+  const handleGoogleSignIn = async () => {
+    setOauthError(null);
+    setOauthLoading(true);
+    try {
+      await tauriApi.googleOAuthSignIn(
+        settings.googleOAuthClientId,
+        googleClientSecret || undefined
+      );
+      setGoogleClientSecret('');
+      await refreshGoogleAuth();
+    } catch (e) {
+      setOauthError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOauthLoading(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    await tauriApi.googleOAuthSignOut();
+    await refreshGoogleAuth();
+  };
+
+  const handleCancelTest = () => {
+    testAbortRef.current?.abort();
+    testAbortRef.current = null;
+    setTestState({
+      loading: false,
+      ok: false,
+      msg: isHe ? 'הבדיקה בוטלה.' : 'Test cancelled.',
+    });
+  };
+
+  const handleTestConnection = async () => {
+    testAbortRef.current?.abort();
+    const ac = new AbortController();
+    testAbortRef.current = ac;
+    setTestState({ loading: true });
+    const res = await findBestWorkingModel({
+      providerId: settings.activeProvider,
+      settings,
+      dynamicModels,
+      preferredFirstModel: settings.activeModel,
+      signal: ac.signal,
+      onProgress: ({ label, index, total }) => {
+        setTestState({
+          loading: true,
+          msg: isHe
+            ? `בודק ${index}/${total}: ${label}...`
+            : `Testing ${index}/${total}: ${label}...`,
+        });
+      },
+    });
+    testAbortRef.current = null;
+    if (res.cancelled) return;
+    if (res.discoveredModels?.length) {
+      await setProviderDiscoveredModels(settings.activeProvider, res.discoveredModels);
+    }
+    if (res.ok && res.selectedModel && res.selectedModel !== settings.activeModel) {
+      await updateSettings({ activeModel: res.selectedModel });
+    }
+    setTestState({ loading: false, ok: res.ok, msg: res.message });
+  };
+
+  const handleRefreshProviderModels = async () => {
+    await syncModels(settings.activeProvider);
+  };
+
+  const handleAddQuickAction = () => {
+    const newItem: QuickActionItem = {
+      id: `custom_${Date.now()}`,
+      label: isHe ? 'פעולה חדשה' : 'New action',
+      prompt: isHe
+        ? 'ענה בקצרה וברור על מה שמופיע בצילום המסך.'
+        : 'Answer clearly and concisely about what is shown in this screenshot.',
+      icon: 'lightbulb',
+    };
+    const customIdx = settings.quickActions.findIndex((q) => q.isCustom);
+    const updated =
+      customIdx >= 0
+        ? [
+            ...settings.quickActions.slice(0, customIdx),
+            newItem,
+            ...settings.quickActions.slice(customIdx),
+          ]
+        : [...settings.quickActions, newItem];
+    updateSettings({ quickActions: updated });
+  };
+
+  const handleDeleteQuickAction = (id: string) => {
+    const nonCustom = settings.quickActions.filter((q) => !q.isCustom);
+    if (nonCustom.length <= 1) return;
+    const nextPatch: Partial<typeof settings> = {
+      quickActions: settings.quickActions.filter((q) => q.id !== id),
+    };
+    if (settings.defaultCaptureAction === id) {
+      nextPatch.defaultCaptureAction = 'menu';
+    }
+    updateSettings(nextPatch);
+  };
+
+  const handleApplyCompanionNetwork = async () => {
+    const parsedPort = Math.max(1024, Math.min(65535, Number(portDraft) || 17842));
+    await updateSettings({
+      companionPort: parsedPort,
+      companionPin: pinDraft.trim(),
+      companionEnabled: true,
+    });
+  };
+
+  const copyCompanionUrl = () => {
+    void copyTextToClipboard(companionStatus.url).then(() => {
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 1800);
+    });
+  };
+
+  const handleSetupPenAndOpenWindows = async () => {
+    setPenSetupLoading(true);
+    setPenSetupFeedback(null);
+    try {
+      const res = await tauriApi.setupWindowsPenCapture(true);
+      await copyTextToClipboard(res.helperPath);
+      const refreshed = await tauriApi.detectPenHardware();
+      setPenInfo(refreshed);
+      setPenSetupFeedback({
+        ok: true,
+        helperPath: res.helperPath,
+        msg: isHe
+          ? 'פעולת "SunSync Capture" מוכנה והנתיב הועתק! בחלון שנפתח בחר "פתח תוכנית" → הדבק (Ctrl+V) את SunSyncCapture.exe.'
+          : '"SunSync Capture" is ready & path copied! In Windows Settings choose "Launch a classic app" → paste (Ctrl+V) SunSyncCapture.exe.',
+      });
+    } catch (e) {
+      setPenSetupFeedback({
+        ok: false,
+        msg: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setPenSetupLoading(false);
+    }
+  };
+
+  const handleCopyPenPath = () => {
+    const p = penSetupFeedback?.helperPath || penInfo?.captureHelperPath || '';
+    if (!p) return;
+    void copyTextToClipboard(p).then(() => {
+      setCopiedPenPath(true);
+      setTimeout(() => setCopiedPenPath(false), 1800);
+    });
+  };
+
+  const handleCopyHotkey = () => {
+    void copyTextToClipboard(settings.hotkey).then(() => {
+      setCopiedHotkey(true);
+      setTimeout(() => setCopiedHotkey(false), 1800);
+    });
+  };
+
+  const BackIcon = t.dir === 'rtl' ? ArrowRight : ArrowLeft;
+
+  const tabs: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }>; badge?: boolean }> = [
+    { id: 'providers', label: s.tabs.providers, icon: Sparkles },
+    { id: 'companion', label: s.tabs.companion, icon: Smartphone },
+    { id: 'capture', label: s.tabs.capture, icon: Camera },
+    ...(penDetected
+      ? [{ id: 'pen' as const, label: isHe ? 'עט' : 'Pen', icon: PenTool, badge: true }]
+      : []),
+    { id: 'general', label: s.tabs.general, icon: Sliders },
+  ];
+
+  // Shared gorgeous Default Post-Selection Action Selector (used in both Pen & Capture tabs!)
+  const renderDefaultActionSelector = () => (
+    <div className="space-y-2.5 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+      <div className="flex items-start gap-2.5">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400">
+          <Zap className="h-4 w-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold text-ink">
+            {isHe ? 'פעולת ברירת מחדל מיד אחרי סימון אזור' : 'Default action right after selecting'}
+          </div>
+          <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">
+            {isHe
+              ? 'בחר אם להציג תפריט צף בכל צילום, או להריץ מיד פעולה קבועה ברגע שמשחררים את העט/העכבר (החזקת Shift תציג תפריט בכל מקרה).'
+              : 'Show the floating menu every time, or auto-run a default action instantly on pen/mouse release (hold Shift to force menu).'}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+        <button
+          type="button"
+          onClick={() => updateSettings({ defaultCaptureAction: 'menu' })}
+          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-start text-[11px] font-medium transition ${
+            settings.defaultCaptureAction === 'menu'
+              ? 'border-accent bg-accent-soft text-ink ring-1 ring-accent/40'
+              : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+          }`}
+        >
+          <span className="truncate">
+            {isHe ? 'תפריט צף (בחירה כל פעם)' : 'Floating menu (ask)'}
+          </span>
+          {settings.defaultCaptureAction === 'menu' && (
+            <Check className="h-3.5 w-3.5 shrink-0 text-accent" />
+          )}
+        </button>
+
+        {settings.quickActions.map((qa) => {
+          const active = settings.defaultCaptureAction === qa.id;
+          return (
+            <button
+              key={qa.id}
+              type="button"
+              onClick={() => updateSettings({ defaultCaptureAction: qa.id })}
+              className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-start text-[11px] font-medium transition ${
+                active
+                  ? 'border-accent bg-accent-soft text-ink ring-1 ring-accent/40'
+                  : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+              }`}
+            >
+              <span className="truncate">{qa.label}</span>
+              {active && <Check className="h-3.5 w-3.5 shrink-0 text-accent" />}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  // Shared gorgeous Output Destination Picker (PC + Companion vs Companion Only when connected)
+  const renderOutputDestinationPicker = () => (
+    <div className="space-y-2.5 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+      <div className="flex items-start gap-2.5">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+          <Monitor className="h-4 w-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="font-semibold text-ink">
+            {isHe ? 'איפה להציג את הצ׳אט אחרי צילום?' : 'Where to show the chat after capture?'}
+          </div>
+          <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">
+            {isHe
+              ? 'ההודעות תמיד מסתנכרנות ל-Companion. בחר האם להקפיץ גם את הצ׳אט במחשב כשהטלפון מחובר.'
+              : 'Messages always sync to Companion. Choose whether to also pop up the PC panel when your phone is connected.'}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => updateSettings({ companionPcBehavior: 'both' })}
+          className={`flex flex-col items-start gap-1 rounded-xl border p-2.5 text-start transition ${
+            !companionOnly
+              ? 'border-accent bg-accent-soft/80 text-ink ring-1 ring-accent/40'
+              : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+          }`}
+        >
+          <div className="flex w-full items-center justify-between">
+            <Monitor className={`h-4 w-4 ${!companionOnly ? 'text-accent' : 'text-ink-muted'}`} />
+            {!companionOnly && <CheckCircle2 className="h-3.5 w-3.5 text-accent" />}
+          </div>
+          <div className="text-xs font-semibold text-ink">
+            {isHe ? 'מחשב + Companion' : 'PC + Companion'}
+          </div>
+          <div className="text-[10px] leading-snug text-ink-secondary">
+            {isHe
+              ? 'פותח את הפאנל במחשב ומסנכרן במקביל לטלפון.'
+              : 'Opens chat on PC while syncing live to phone.'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => updateSettings({ companionPcBehavior: 'companion_only' })}
+          className={`flex flex-col items-start gap-1 rounded-xl border p-2.5 text-start transition ${
+            companionOnly
+              ? 'border-emerald-500/60 bg-emerald-500/10 text-ink ring-1 ring-emerald-500/40'
+              : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+          }`}
+        >
+          <div className="flex w-full items-center justify-between">
+            <Smartphone
+              className={`h-4 w-4 ${companionOnly ? 'text-emerald-400' : 'text-ink-muted'}`}
+            />
+            {companionOnly && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
+          </div>
+          <div className="text-xs font-semibold text-ink">
+            {isHe ? 'Companion בלבד' : 'Companion Only'}
+          </div>
+          <div className="text-[10px] leading-snug text-ink-secondary">
+            {isHe
+              ? 'שומר על מסך ההרצאה נקי — שולח ישירות לטלפון כשהוא מחובר.'
+              : 'Keeps PC lecture screen clean — routes directly to phone when connected.'}
+          </div>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      dir={t.dir}
+      className={`absolute inset-0 z-50 flex flex-col animate-pop-in ${
+        settings.uiStyle === 'classic'
+          ? 'bg-[#ffffff] dark:bg-[#0f1117]'
+          : 'sunsync-glass-shell'
+      }`}
+    >
+      {/* Top Bar */}
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-black/10 bg-surface-elevated px-3 dark:border-white/10">
+        <button
+          type="button"
+          onClick={closeSettings}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition hover:border-accent/60 hover:bg-accent-soft dark:border-white/10"
+        >
+          <BackIcon className="h-3.5 w-3.5 text-accent" />
+          <span>{isHe ? 'חזור לצ׳אט' : 'Back to Chat'}</span>
+        </button>
+        <div className="flex items-center gap-1.5">
+          <Sliders className="h-3.5 w-3.5 text-accent" />
+          <span className="text-sm font-semibold text-ink">{s.title}</span>
+        </div>
+      </div>
+
+      {/* Modern Segmented Tabs */}
+      <div className="flex shrink-0 gap-1 border-b border-black/10 bg-surface-elevated/60 px-2.5 py-2 dark:border-white/10">
+        {tabs.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`relative flex flex-1 items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-medium transition ${
+                active
+                  ? 'bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-sm'
+                  : 'text-ink-secondary hover:bg-black/5 dark:hover:bg-white/5'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{item.label}</span>
+              {item.badge && !active && (
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Content */}
+      <div className="flex-1 space-y-3.5 overflow-y-auto p-3.5 text-xs">
+        {tab === 'providers' && (
+          <>
+            <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              <label className="block font-semibold text-ink">{s.activeProvider}</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(Object.keys(PROVIDER_CATALOG) as ProviderId[]).map((pid) => {
+                  const meta = PROVIDER_CATALOG[pid];
+                  const selected = settings.activeProvider === pid;
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => {
+                        updateSettings({ activeProvider: pid, activeModel: meta.defaultModel });
+                        setTestState({ loading: false });
+                      }}
+                      className={`rounded-xl border px-2.5 py-2 text-start transition ${
+                        selected
+                          ? 'border-accent bg-accent-soft text-ink ring-1 ring-accent/40'
+                          : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                      }`}
+                    >
+                      <div className="font-semibold text-ink">{meta.shortName}</div>
+                      <div className="truncate text-[10px] text-ink-muted">{meta.name}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-ink">{s.model}</label>
+                <span className="text-[10px] text-ink-muted">
+                  {isHe
+                    ? `סדר עדיפויות #1→#${activeModels.length}`
+                    : `Priority #1→#${activeModels.length}`}
+                </span>
+              </div>
+              <div className="flex gap-1.5">
+                <select
+                  value={settings.activeModel}
+                  onChange={(e) => updateSettings({ activeModel: e.target.value })}
+                  className="flex-1 rounded-xl border border-black/10 bg-surface px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none dark:border-white/10"
+                >
+                  {activeModels.map((m, idx) => (
+                    <option key={m.id} value={m.id}>
+                      #{idx + 1} · {m.label} ({m.id})
+                    </option>
+                  ))}
+                  {!activeModels.some((m) => m.id === settings.activeModel) && (
+                    <option value={settings.activeModel}>{settings.activeModel}</option>
+                  )}
+                </select>
+                <button
+                  type="button"
+                  disabled={modelsSyncing}
+                  onClick={handleRefreshProviderModels}
+                  className="rounded-xl border border-black/10 bg-surface px-2.5 text-ink hover:border-accent disabled:opacity-50 dark:border-white/10"
+                  title={isHe ? 'רענן מודלים זמינים עכשיו' : 'Refresh available models now'}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${modelsSyncing ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+            </div>
+
+            {activeMeta.usesGoogleOAuth && (
+              <div className="space-y-2.5 rounded-2xl border border-accent/30 bg-accent-soft/40 p-3.5">
+                <div className="font-semibold text-ink">{s.oauthTitle}</div>
+                <p className="text-[11px] leading-relaxed text-ink-secondary">{s.oauthDesc}</p>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={settings.googleOAuthClientId}
+                  onChange={(e) => updateSettings({ googleOAuthClientId: e.target.value })}
+                  placeholder="xxxxx.apps.googleusercontent.com"
+                  className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
+                />
+                <input
+                  type="password"
+                  dir="ltr"
+                  value={googleClientSecret}
+                  onChange={(e) => setGoogleClientSecret(e.target.value)}
+                  placeholder={s.oauthSecretPlaceholder}
+                  className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
+                />
+
+                {googleAuth.signedIn ? (
+                  <div className="flex items-center justify-between rounded-xl bg-emerald-500/15 px-3 py-2 text-emerald-300">
+                    <span>{s.oauthConnected(googleAuth.email || s.oauthGoogleAccount)}</span>
+                    <button
+                      type="button"
+                      onClick={handleGoogleSignOut}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] text-white hover:bg-rose-500/80"
+                    >
+                      <LogOut className="h-3 w-3" />
+                      <span>{s.signOut}</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={oauthLoading || !settings.googleOAuthClientId.trim()}
+                    onClick={handleGoogleSignIn}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent py-2 font-medium text-white transition hover:bg-accent-hover disabled:opacity-50"
+                  >
+                    {oauthLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{s.signInGoogle}</span>
+                  </button>
+                )}
+                {oauthError && <div className="text-[11px] text-rose-400">{oauthError}</div>}
+              </div>
+            )}
+
+            {activeMeta.requiresKey && activeMeta.secretKey && (
+              <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 font-semibold text-ink">
+                    <KeyRound className="h-3.5 w-3.5 text-accent" />
+                    {s.apiKeyLabel}
+                  </span>
+                  {hasKeyMap[activeMeta.secretKey] ? (
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+                      {s.savedSecurely}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-400">
+                      {s.notConfigured}
+                    </span>
+                  )}
+                </div>
+
+                {settings.activeProvider === 'gemini_apikey' && (
+                  <p className="text-[11px] text-ink-secondary">{s.geminiFreeTip}</p>
+                )}
+
+                <div className="flex gap-1.5">
+                  <input
+                    type="password"
+                    dir="ltr"
+                    value={secretInput}
+                    onChange={(e) => setSecretInput(e.target.value)}
+                    placeholder={s.pasteNewKey}
+                    className="flex-1 rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveApiKey}
+                    disabled={!secretInput.trim()}
+                    className="rounded-xl bg-accent px-3 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+                  >
+                    {s.save}
+                  </button>
+                  {hasKeyMap[activeMeta.secretKey] && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteApiKey}
+                      className="rounded-xl bg-rose-500/15 px-2.5 py-1.5 text-rose-400 hover:bg-rose-500/25"
+                    >
+                      {s.delete}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeMeta.isLocal && (
+              <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+                <label className="font-semibold text-ink">{s.localServerLabel}</label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={
+                    settings.activeProvider === 'ollama'
+                      ? settings.ollamaBaseUrl
+                      : settings.lmStudioBaseUrl
+                  }
+                  onChange={(e) =>
+                    updateSettings(
+                      settings.activeProvider === 'ollama'
+                        ? { ollamaBaseUrl: e.target.value }
+                        : { lmStudioBaseUrl: e.target.value }
+                    )
+                  }
+                  className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
+                />
+                <p className="text-[11px] leading-relaxed text-ink-secondary">
+                  {settings.activeProvider === 'ollama'
+                    ? isHe
+                      ? 'התקן מ-ollama.com, הרץ בטרמינל ollama pull qwen2.5vl:7b ולחץ על רענון מודלים למעלה.'
+                      : 'Install from ollama.com, run "ollama pull qwen2.5vl:7b" in terminal, then click Refresh models above.'
+                    : isHe
+                      ? 'ב-LM Studio טען מודל, עבור ללשונית Developer ולחץ Start Server (פורט ברירת מחדל 1234).'
+                      : 'In LM Studio, load a model, open Developer tab, and click Start Server (default port 1234).'}
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleTestConnection}
+                  disabled={testState.loading}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-accent/50 bg-accent-soft px-3.5 py-2 font-medium text-accent transition hover:bg-accent hover:text-white disabled:opacity-50"
+                >
+                  {testState.loading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>{s.testConnection}</span>
+                </button>
+                {testState.loading && (
+                  <button
+                    type="button"
+                    onClick={handleCancelTest}
+                    className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 font-medium text-rose-300 transition hover:bg-rose-500 hover:text-white"
+                  >
+                    {isHe ? 'ביטול' : 'Cancel'}
+                  </button>
+                )}
+              </div>
+              {testState.msg && (
+                <div
+                  className={`flex items-center gap-1 text-[11px] ${
+                    testState.loading
+                      ? 'text-accent'
+                      : testState.ok
+                        ? 'text-emerald-400'
+                        : 'text-rose-400'
+                  }`}
+                >
+                  {testState.loading ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  ) : testState.ok ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <XCircle className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="line-clamp-2">{testState.msg}</span>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {tab === 'companion' && (
+          <>
+            <div className="rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                      companionStatus.running
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-white/5 text-ink-muted'
+                    }`}
+                  >
+                    <Wifi className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-ink">{s.companionServerTitle}</div>
+                    <div className="text-[11px] text-ink-secondary">
+                      {companionStatus.running
+                        ? s.companionRunning(companionStatus.connectedClients)
+                        : s.companionOff}
+                    </div>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={settings.companionEnabled}
+                  onChange={(v) => updateSettings({ companionEnabled: v })}
+                  ariaLabel={s.companionServerTitle}
+                />
+              </div>
+
+              {companionStatus.running && (
+                <div className="mt-3 flex flex-col items-center gap-2.5 rounded-xl bg-surface p-3">
+                  {qrDataUrl && (
+                    <img
+                      src={qrDataUrl}
+                      alt="Companion QR"
+                      className="h-36 w-36 rounded-xl bg-white p-1.5 shadow"
+                    />
+                  )}
+                  <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-black/10 bg-surface-elevated px-2.5 py-1.5 dark:border-white/10">
+                    <code dir="ltr" className="truncate font-mono text-[11px] text-accent">
+                      {companionStatus.url}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={copyCompanionUrl}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent-soft px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent hover:text-white"
+                    >
+                      {copiedUrl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                      <span>{copiedUrl ? s.copied : s.copy}</span>
+                    </button>
+                  </div>
+                  <p className="text-center text-[11px] text-ink-secondary">{s.qrHint}</p>
+                </div>
+              )}
+            </div>
+
+            {renderOutputDestinationPicker()}
+
+            <div className="space-y-2.5 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              <div className="font-semibold text-ink">{s.portSecurityTitle}</div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] text-ink-secondary">
+                    {s.portLabel}
+                  </label>
+                  <input
+                    type="number"
+                    dir="ltr"
+                    value={portDraft}
+                    onChange={(e) => setPortDraft(e.target.value)}
+                    className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-ink-secondary">{s.pinLabel}</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={pinDraft}
+                    onChange={(e) => setPinDraft(e.target.value)}
+                    placeholder={s.noPinPlaceholder}
+                    className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleApplyCompanionNetwork}
+                className="w-full rounded-xl bg-accent py-2 font-medium text-white transition hover:bg-accent-hover"
+              >
+                {s.applyRestartCompanion}
+              </button>
+            </div>
+          </>
+        )}
+
+        {tab === 'capture' && (
+          <>
+            {/* Hotkey Card */}
+            <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              <label className="font-semibold text-ink">{s.hotkeyLabel}</label>
+              <input
+                type="text"
+                dir="ltr"
+                value={settings.hotkey}
+                onChange={(e) => updateSettings({ hotkey: e.target.value })}
+                className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 font-mono text-xs text-ink dark:border-white/10"
+              />
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {(
+                  [
+                    { label: 'Ctrl + Shift + `', value: 'CommandOrControl+Shift+Backquote' },
+                    { label: 'Ctrl + Shift + \\', value: 'CommandOrControl+Shift+Backslash' },
+                    { label: 'Alt + Shift + S', value: 'Alt+Shift+S' },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    dir="ltr"
+                    onClick={() => updateSettings({ hotkey: preset.value })}
+                    className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] transition ${
+                      settings.hotkey === preset.value
+                        ? 'border-accent bg-accent-soft text-accent'
+                        : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              {penDetected && (
+                <button
+                  type="button"
+                  onClick={() => setTab('pen')}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-300 transition hover:bg-indigo-500/25"
+                >
+                  <PenTool className="h-3 w-3" />
+                  <span>
+                    {isHe
+                      ? 'זוהה עט במחשב — עבור ללשונית "עט" לחיבור כפתור העט →'
+                      : 'Pen detected — open the Pen tab to bind your stylus button →'}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {/* Default Action After Selection */}
+            {renderDefaultActionSelector()}
+
+            {/* Where to display chat (PC + Companion vs Companion Only) */}
+            {renderOutputDestinationPicker()}
+
+            {/* Freeze vs Live Screen Card */}
+            <div className="space-y-2.5 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-ink">
+                    {isHe ? 'התנהגות מסך בזמן לכידה' : 'Screen behavior during capture'}
+                  </div>
+                  <div className="text-[11px] text-ink-secondary">
+                    {isHe
+                      ? 'הקפא מסך לתפיסת שקפים מתחלפים, או השאר מסך חי כדי שהווידאו ימשיך לרוץ.'
+                      : 'Freeze screen to catch fast slides, or keep live video running underneath.'}
+                  </div>
+                </div>
+                <div className="flex shrink-0 rounded-xl bg-surface p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ freezeScreenOnCapture: true })}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      settings.freezeScreenOnCapture
+                        ? 'bg-accent text-white shadow-sm'
+                        : 'text-ink-secondary'
+                    }`}
+                  >
+                    {isHe ? 'הקפא מסך' : 'Freeze'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ freezeScreenOnCapture: false })}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      !settings.freezeScreenOnCapture
+                        ? 'bg-accent text-white shadow-sm'
+                        : 'text-ink-secondary'
+                    }`}
+                  >
+                    {isHe ? 'מסך חי' : 'Live'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Smart Vision Topic Routing */}
+            <div className="flex items-center justify-between gap-3 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              <div className="flex items-start gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-violet-400">
+                  <Layers className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="font-semibold text-ink">{s.smartRoutingTitle}</div>
+                  <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">
+                    {isHe
+                      ? 'מזהה אוטומטית מהתמונה אם היא שייכת לנושא הצ׳אט הפתוח — ואם זה נושא אחר, פותח צ׳אט חדש ושומר את הקודם בהיסטוריה.'
+                      : 'Analyzes the screenshot to see if it matches the active chat topic — opens a new chat and archives the previous one when the subject changes.'}
+                  </div>
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={settings.smartTopicRouting}
+                onChange={(v) => updateSettings({ smartTopicRouting: v })}
+                ariaLabel={s.smartRoutingTitle}
+              />
+            </div>
+
+            {/* Quick Actions Editor */}
+            <div className="space-y-2.5 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-semibold text-ink">{s.quickActionsTitle}</div>
+                <button
+                  type="button"
+                  onClick={handleAddQuickAction}
+                  className="inline-flex items-center gap-1 rounded-xl bg-accent px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-accent-hover"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{isHe ? 'הוסף פעולה' : 'Add action'}</span>
+                </button>
+              </div>
+              <div className="space-y-2">
+                {settings.quickActions
+                  .filter((qa) => !qa.isCustom)
+                  .map((qa, _, arr) => (
+                    <div
+                      key={qa.id}
+                      className="space-y-1.5 rounded-xl border border-black/5 bg-surface p-2.5 dark:border-white/[0.06]"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          dir="auto"
+                          value={qa.label}
+                          onChange={(e) => {
+                            const updated = settings.quickActions.map((item) =>
+                              item.id === qa.id ? { ...item, label: e.target.value } : item
+                            );
+                            updateSettings({ quickActions: updated });
+                          }}
+                          className="flex-1 rounded-lg border border-black/10 bg-surface-elevated px-2.5 py-1 text-xs font-medium text-ink dark:border-white/10"
+                        />
+                        {settings.defaultCaptureAction === qa.id && (
+                          <span className="shrink-0 rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold text-indigo-300">
+                            {isHe ? 'ברירת מחדל' : 'Default'}
+                          </span>
+                        )}
+                        {arr.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteQuickAction(qa.id)}
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-muted transition hover:bg-rose-500/15 hover:text-rose-400"
+                            title={s.delete}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <textarea
+                        rows={2}
+                        dir="auto"
+                        value={qa.prompt}
+                        onChange={(e) => {
+                          const updated = settings.quickActions.map((item) =>
+                            item.id === qa.id ? { ...item, prompt: e.target.value } : item
+                          );
+                          updateSettings({ quickActions: updated });
+                        }}
+                        className="w-full resize-none rounded-lg border border-black/10 bg-surface-elevated px-2.5 py-1.5 text-[11px] text-ink-secondary dark:border-white/10"
+                      />
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </>
+        )}
+
+        {tab === 'pen' && penDetected && (
+          <>
+            {/* Hero Pen Hardware Card */}
+            <div className="relative overflow-hidden rounded-2xl border border-indigo-500/35 bg-gradient-to-br from-indigo-500/15 via-violet-500/10 to-surface-elevated p-4 shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white shadow-lg shadow-indigo-500/30">
+                    <PenTool className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-ink">
+                        {isHe ? 'עט / סטיילוס זוהה במחשב' : 'Pen / Stylus Detected'}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        {isHe ? 'מחובר' : 'Active'}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-ink-secondary">
+                      {penInfo?.deviceNames.length
+                        ? penInfo.deviceNames.join(' · ')
+                        : penInfo?.isExternal
+                          ? isHe
+                            ? 'עט חיצוני (Bluetooth / Wacom / USB)'
+                            : 'External Pen Digitizer'
+                          : isHe
+                            ? 'מסך תומך עט מובנה (Windows Ink)'
+                            : 'Integrated Windows Ink Pen Digitizer'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-3.5 space-y-2.5">
+                <button
+                  type="button"
+                  disabled={penSetupLoading}
+                  onClick={handleSetupPenAndOpenWindows}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2.5 text-xs font-semibold text-white shadow-md shadow-indigo-500/25 transition hover:brightness-110 active:scale-[0.99] disabled:opacity-60"
+                >
+                  {penSetupLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ExternalLink className="h-4 w-4" />
+                  )}
+                  <span>
+                    {isHe
+                      ? 'הוסף פעולת "צילום מסך" ופתח הגדרות עט ב-Windows'
+                      : 'Register Capture Action & Open Windows Pen Settings'}
+                  </span>
+                </button>
+
+                {penSetupFeedback && (
+                  <div
+                    className={`flex items-start gap-2 rounded-xl px-3 py-2 text-[11px] leading-relaxed ${
+                      penSetupFeedback.ok
+                        ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                        : 'border border-rose-500/30 bg-rose-500/15 text-rose-300'
+                    }`}
+                  >
+                    {penSetupFeedback.ok ? (
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{penSetupFeedback.msg}</span>
+                  </div>
+                )}
+
+                {/* Crisp 3-Step Micro-Guide */}
+                <div className="space-y-1.5 rounded-xl border border-black/10 bg-surface/80 p-3 text-[11px] dark:border-white/10">
+                  <div className="font-semibold text-ink">
+                    {isHe ? 'איך לחבר לכפתור העט ב-3 שניות:' : 'Bind to your pen button in 3 seconds:'}
+                  </div>
+                  <ol className="space-y-1 text-ink-secondary">
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 font-mono text-[10px] font-bold text-indigo-300">
+                        1
+                      </span>
+                      <span>
+                        {isHe
+                          ? 'בחלון הגדרות העט שנפתח, גלול ל-"קיצורי עט" (Pen shortcuts) ובחר לחיצה אחת / כפולה.'
+                          : 'In Windows Pen settings, scroll to "Pen shortcuts" and pick Single-click or Double-click.'}
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 font-mono text-[10px] font-bold text-indigo-300">
+                        2
+                      </span>
+                      <span>
+                        {isHe
+                          ? 'בחר "פתח תוכנית" (לא "פתח אפליקציה") ← לחץ עיון והדבק (Ctrl+V) את הנתיב של SunSyncCapture.exe שהועתק.'
+                          : 'Choose "Launch a classic app" (not Store app) → Browse and paste (Ctrl+V) the copied SunSyncCapture.exe path.'}
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-indigo-500/20 font-mono text-[10px] font-bold text-indigo-300">
+                        3
+                      </span>
+                      <span>
+                        {isHe
+                          ? 'מאותו רגע — לחיצה על כפתור העט פותחת מיד את הלכידה המיוחדת שלנו!'
+                          : 'From now on, clicking your pen button launches SunSync Capture instantly!'}
+                      </span>
+                    </li>
+                  </ol>
+
+                  <div className="flex flex-wrap gap-1.5 pt-1.5">
+                    {(penSetupFeedback?.helperPath || penInfo?.captureHelperPath) && (
+                      <button
+                        type="button"
+                        onClick={handleCopyPenPath}
+                        className="inline-flex items-center gap-1 rounded-lg border border-black/10 bg-surface-elevated px-2.5 py-1 text-[10px] font-medium text-ink transition hover:border-accent/50 dark:border-white/10"
+                      >
+                        {copiedPenPath ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3 text-accent" />
+                        )}
+                        <span>
+                          {copiedPenPath
+                            ? isHe
+                              ? 'הנתיב הועתק!'
+                              : 'Path copied!'
+                            : isHe
+                              ? 'העתק נתיב SunSyncCapture.exe'
+                              : 'Copy SunSyncCapture.exe path'}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => tauriApi.revealCaptureHelper().catch(() => {})}
+                      className="inline-flex items-center gap-1 rounded-lg border border-black/10 bg-surface-elevated px-2.5 py-1 text-[10px] font-medium text-ink transition hover:border-accent/50 dark:border-white/10"
+                    >
+                      <FolderOpen className="h-3 w-3 text-accent" />
+                      <span>{isHe ? 'הצג בתיקייה' : 'Show in folder'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyHotkey}
+                      className="inline-flex items-center gap-1 rounded-lg border border-black/10 bg-surface-elevated px-2.5 py-1 text-[10px] font-medium text-ink transition hover:border-accent/50 dark:border-white/10"
+                    >
+                      {copiedHotkey ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3 text-ink-muted" />
+                      )}
+                      <span>
+                        {copiedHotkey
+                          ? isHe
+                            ? 'הועתק!'
+                            : 'Copied!'
+                          : isHe
+                            ? 'העתק קיצור (Wacom / Lenovo)'
+                            : 'Copy hotkey (Wacom / Lenovo)'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Default Action After Pen Selection */}
+            {renderDefaultActionSelector()}
+
+            {/* PC vs Companion Output Destination */}
+            {renderOutputDestinationPicker()}
+          </>
+        )}
+
+        {tab === 'general' && (
+          <>
+            <div className="space-y-3 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              {/* Language */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400">
+                    <Globe className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-ink">{s.languageTitle}</div>
+                    <div className="text-[11px] text-ink-secondary">{s.languageDesc}</div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 rounded-xl bg-surface p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ language: 'he' })}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      settings.language === 'he' ? 'bg-accent text-white shadow-sm' : 'text-ink-secondary'
+                    }`}
+                  >
+                    עברית
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ language: 'en' })}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      settings.language === 'en' ? 'bg-accent text-white shadow-sm' : 'text-ink-secondary'
+                    }`}
+                  >
+                    English
+                  </button>
+                </div>
+              </div>
+
+              {/* Theme */}
+              <div className="flex items-center justify-between border-t border-black/10 pt-3 dark:border-white/[0.08]">
+                <div>
+                  <div className="font-semibold text-ink">{s.themeTitle}</div>
+                  <div className="text-[11px] text-ink-secondary">{s.themeDesc}</div>
+                </div>
+                <div className="flex rounded-xl bg-surface p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ theme: 'dark' })}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      settings.theme === 'dark' ? 'bg-accent text-white shadow-sm' : 'text-ink-secondary'
+                    }`}
+                  >
+                    {s.dark}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ theme: 'light' })}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                      settings.theme === 'light' ? 'bg-accent text-white shadow-sm' : 'text-ink-secondary'
+                    }`}
+                  >
+                    {s.light}
+                  </button>
+                </div>
+              </div>
+
+              {/* UI Design Style Preset (Frosted Glass vs Classic Cards) */}
+              <div className="space-y-2 border-t border-black/10 pt-3 dark:border-white/[0.08]">
+                <div>
+                  <div className="font-semibold text-ink">
+                    {isHe ? 'ערכת עיצוב (Style)' : 'UI Design Style'}
+                  </div>
+                  <div className="text-[11px] text-ink-secondary">
+                    {isHe
+                      ? 'בחר בין עיצוב הזכוכית המודרני החדש לבין העיצוב הקלאסי עם כרטיסיות.'
+                      : 'Switch between the modern frosted-glass look and the classic card layout.'}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ uiStyle: 'glass' })}
+                    className={`flex flex-col items-start gap-0.5 rounded-xl border p-2.5 text-start transition ${
+                      settings.uiStyle !== 'classic'
+                        ? 'border-accent bg-accent-soft/80 text-ink ring-1 ring-accent/40'
+                        : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between text-xs font-semibold text-ink">
+                      <span>{isHe ? 'זכוכית מודרנית' : 'Modern Glass'}</span>
+                      {settings.uiStyle !== 'classic' && (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-accent" />
+                      )}
+                    </div>
+                    <span className="text-[10px] text-ink-secondary">
+                      {isHe ? 'שקוף עדין, נקי ואוורירי' : 'Frosted glass & clean flow'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => updateSettings({ uiStyle: 'classic' })}
+                    className={`flex flex-col items-start gap-0.5 rounded-xl border p-2.5 text-start transition ${
+                      settings.uiStyle === 'classic'
+                        ? 'border-accent bg-accent-soft/80 text-ink ring-1 ring-accent/40'
+                        : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between text-xs font-semibold text-ink">
+                      <span>{isHe ? 'קלאסי' : 'Classic Cards'}</span>
+                      {settings.uiStyle === 'classic' && (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-accent" />
+                      )}
+                    </div>
+                    <span className="text-[10px] text-ink-secondary">
+                      {isHe ? 'כרטיסיות אטומות ומסודרות' : 'Solid elevated message cards'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Typography */}
+              <div className="space-y-2.5 border-t border-black/10 pt-3 dark:border-white/[0.08]">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-ink">
+                      {isHe ? 'גופן (Font)' : 'Chat Font'}
+                    </div>
+                    <div className="text-[11px] text-ink-secondary">
+                      {isHe
+                        ? 'ניתן גם להגדיל/להקטין דרך - A + בראש הצ׳אט'
+                        : 'Also adjustable via - A + at the top of chat'}
+                    </div>
+                  </div>
+                  <select
+                    value={settings.chatFontFamily}
+                    onChange={(e) =>
+                      updateSettings({ chatFontFamily: e.target.value as ChatFontFamily })
+                    }
+                    className="rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink focus:border-accent focus:outline-none dark:border-white/10"
+                  >
+                    <option value="system">
+                      {isHe ? 'ברירת מחדל (Inter / Heebo)' : 'Default (Inter / Heebo)'}
+                    </option>
+                    <option value="segoe">Segoe UI</option>
+                    <option value="heebo">Heebo</option>
+                    <option value="arial">Arial</option>
+                    <option value="mono">Monospace</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <span className="shrink-0 text-[11px] text-ink-secondary">
+                    {isHe ? 'גודל פונט:' : 'Font size:'}
+                  </span>
+                  <input
+                    type="range"
+                    min={11}
+                    max={18}
+                    step={1}
+                    value={settings.chatFontSize}
+                    onChange={(e) => updateSettings({ chatFontSize: Number(e.target.value) })}
+                    className="flex-1 accent-indigo-500"
+                  />
+                  <span dir="ltr" className="w-9 text-center font-mono text-[11px] text-ink">
+                    {settings.chatFontSize}px
+                  </span>
+                </div>
+              </div>
+
+              {/* Panel Dock */}
+              <div className="flex items-center justify-between border-t border-black/10 pt-3 dark:border-white/[0.08]">
+                <div>
+                  <div className="font-semibold text-ink">{s.dockTitle}</div>
+                  <div className="text-[11px] text-ink-secondary">{s.dockDesc}</div>
+                </div>
+                <div className="flex shrink-0 rounded-xl bg-surface p-0.5">
+                  {(
+                    [
+                      { id: 'left', label: s.dockLeft },
+                      { id: 'center', label: s.dockCenter },
+                      { id: 'right', label: s.dockRight },
+                    ] as const
+                  ).map((pos) => (
+                    <button
+                      key={pos.id}
+                      type="button"
+                      onClick={() => updateSettings({ panelDock: pos.id })}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                        settings.panelDock === pos.id
+                          ? 'bg-accent text-white shadow-sm'
+                          : 'text-ink-secondary'
+                      }`}
+                    >
+                      {pos.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Auto-Hide */}
+              <div className="flex items-center justify-between gap-3 border-t border-black/10 pt-3 dark:border-white/[0.08]">
+                <div>
+                  <div className="font-semibold text-ink">{s.autoHideTitle}</div>
+                  <div className="text-[11px] text-ink-secondary">{s.autoHideDesc}</div>
+                </div>
+                <ToggleSwitch
+                  checked={settings.autoHideEnabled}
+                  onChange={(v) => updateSettings({ autoHideEnabled: v })}
+                  ariaLabel={s.autoHideTitle}
+                />
+              </div>
+
+              {settings.autoHideEnabled && (
+                <div className="flex items-center justify-between rounded-xl bg-surface px-3 py-2 text-[11px]">
+                  <span className="text-ink-secondary">{s.autoHideSeconds}</span>
+                  <input
+                    type="number"
+                    min={4}
+                    max={120}
+                    value={settings.autoHideSeconds}
+                    onChange={(e) =>
+                      updateSettings({
+                        autoHideSeconds: Math.max(4, Math.min(120, Number(e.target.value) || 12)),
+                      })
+                    }
+                    className="w-20 rounded-lg border border-black/10 bg-surface-elevated px-2 py-1 text-center text-ink dark:border-white/10"
+                  />
+                </div>
+              )}
+
+              {/* Exclude from Screen Share */}
+              <div className="flex items-center justify-between gap-3 border-t border-black/10 pt-3 dark:border-white/[0.08]">
+                <div className="flex items-start gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+                    <Shield className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="font-semibold text-ink">{s.excludeCaptureTitle}</div>
+                    <div className="text-[11px] text-ink-secondary">{s.excludeCaptureDesc}</div>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={settings.excludeFromCapture}
+                  onChange={(v) => updateSettings({ excludeFromCapture: v })}
+                  ariaLabel={s.excludeCaptureTitle}
+                />
+              </div>
+
+              {/* Autostart */}
+              <div className="flex items-center justify-between gap-3 border-t border-black/10 pt-3 dark:border-white/[0.08]">
+                <div>
+                  <div className="font-semibold text-ink">{s.autoStartTitle}</div>
+                  <div className="text-[11px] text-ink-secondary">{s.autoStartDesc}</div>
+                </div>
+                <ToggleSwitch
+                  checked={settings.autoStartEnabled}
+                  onChange={(v) => updateSettings({ autoStartEnabled: v })}
+                  ariaLabel={s.autoStartTitle}
+                />
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-black/10 bg-surface-elevated p-3.5 text-[11px] text-ink-secondary shadow-sm dark:border-white/[0.08]">
+              <div className="font-semibold text-ink">
+                SunSync v{runtimeInfo.version}{' '}
+                {runtimeInfo.isPortable ? s.portableBadge : s.installedBadge}
+              </div>
+              <div dir="ltr" className="mt-1 truncate font-mono text-[10px] text-ink-muted">
+                Data: {runtimeInfo.dataDir}
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Bottom Footer Bar */}
+      <div className="flex shrink-0 items-center justify-between border-t border-black/10 bg-surface-elevated px-3.5 py-2.5 text-[11px] dark:border-white/10">
+        <span className="text-ink-muted">
+          {isHe ? 'כל השינויים נשמרים אוטומטית ✓' : 'Changes are saved automatically ✓'}
+        </span>
+        <button
+          type="button"
+          onClick={closeSettings}
+          className="rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-1.5 text-xs font-medium text-white shadow-sm transition hover:brightness-110"
+        >
+          {isHe ? 'סיום וחזרה לצ׳אט' : 'Done'}
+        </button>
+      </div>
+    </div>
+  );
+};

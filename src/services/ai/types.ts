@@ -1,0 +1,206 @@
+import type { AttachmentRecord, ProviderId } from '@shared/types';
+
+export interface AIMessageInput {
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  attachments?: AttachmentRecord[];
+}
+
+export interface AIStreamRequest {
+  model: string;
+  systemPrompt: string;
+  messages: AIMessageInput[];
+  temperature?: number;
+  maxTokens?: number;
+  signal?: AbortSignal;
+  onToken: (delta: string) => void;
+  onModelFallback?: (fromModel: string, toModel: string) => void;
+}
+
+export interface AICompletionResult {
+  text: string;
+  modelUsed: string;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  supportsVision: boolean;
+  badge?: string;
+}
+
+export interface ProviderMeta {
+  id: ProviderId;
+  name: string;
+  shortName: string;
+  secretKey?: string;
+  requiresKey: boolean;
+  usesGoogleOAuth?: boolean;
+  isLocal?: boolean;
+  defaultModel: string;
+  /** Ordered strictly by priority: index 0 = best/strongest, last = simplest/most available */
+  models: ModelOption[];
+  helpUrl?: string;
+}
+
+export interface TestConnectionResult {
+  ok: boolean;
+  message: string;
+  status?: number;
+  /** True when the error is an invalid API key / auth failure (do NOT retry other models) */
+  isAuthError?: boolean;
+}
+
+export interface AIProvider {
+  readonly id: ProviderId;
+  streamChat(req: AIStreamRequest): Promise<AICompletionResult>;
+  completeJSON(
+    prompt: string,
+    model: string,
+    attachments?: AttachmentRecord[]
+  ): Promise<string>;
+  testConnection(model: string, signal?: AbortSignal): Promise<TestConnectionResult>;
+}
+
+/**
+ * Gemini models ordered from strongest -> simplest/most available (no Live/TTS models).
+ */
+const GEMINI_PRIORITY_MODELS: ModelOption[] = [
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', supportsVision: true, badge: '#1 הכי חזק' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon', supportsVision: true, badge: '#2 חכם' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', supportsVision: true, badge: '#3 מהיר' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', supportsVision: true, badge: '#4 מאוזן' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', supportsVision: true, badge: '#5 יעיל' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', supportsVision: true, badge: '#6 קל' },
+];
+
+export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
+  gemini_apikey: {
+    id: 'gemini_apikey',
+    name: 'Google Gemini (API Key)',
+    shortName: 'Gemini',
+    secretKey: 'gemini_api_key',
+    requiresKey: true,
+    defaultModel: 'gemini-4-carbon',
+    helpUrl: 'https://aistudio.google.com/apikey',
+    models: GEMINI_PRIORITY_MODELS,
+  },
+  gemini_oauth: {
+    id: 'gemini_oauth',
+    name: 'Google Gemini (Sign in with Google)',
+    shortName: 'Gemini OAuth',
+    requiresKey: false,
+    usesGoogleOAuth: true,
+    defaultModel: 'gemini-4-carbon',
+    models: GEMINI_PRIORITY_MODELS,
+  },
+  openai: {
+    id: 'openai',
+    name: 'OpenAI (GPT-4o / o3-mini)',
+    shortName: 'OpenAI',
+    secretKey: 'openai_api_key',
+    requiresKey: true,
+    defaultModel: 'gpt-4o',
+    helpUrl: 'https://platform.openai.com/api-keys',
+    models: [
+      { id: 'gpt-4o', label: 'GPT-4o', supportsVision: true, badge: '#1 הכי חזק' },
+      { id: 'o3-mini', label: 'o3-mini', supportsVision: false, badge: '#2 חשיבה' },
+      { id: 'gpt-4o-mini', label: 'GPT-4o Mini', supportsVision: true, badge: '#3 מהיר' },
+    ],
+  },
+  anthropic: {
+    id: 'anthropic',
+    name: 'Anthropic Claude',
+    shortName: 'Claude',
+    secretKey: 'anthropic_api_key',
+    requiresKey: true,
+    defaultModel: 'claude-3-7-sonnet-latest',
+    helpUrl: 'https://console.anthropic.com/settings/keys',
+    models: [
+      { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet', supportsVision: true, badge: '#1 הכי חזק' },
+      { id: 'claude-3-5-sonnet-latest', label: 'Claude 3.5 Sonnet', supportsVision: true, badge: '#2 מאוזן' },
+      { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku', supportsVision: true, badge: '#3 מהיר' },
+    ],
+  },
+  openrouter: {
+    id: 'openrouter',
+    name: 'OpenRouter (All Models)',
+    shortName: 'OpenRouter',
+    secretKey: 'openrouter_api_key',
+    requiresKey: true,
+    defaultModel: 'anthropic/claude-3.7-sonnet',
+    helpUrl: 'https://openrouter.ai/keys',
+    models: [
+      { id: 'anthropic/claude-3.7-sonnet', label: 'Claude 3.7 Sonnet (OR)', supportsVision: true, badge: '#1 הכי חזק' },
+      { id: 'openai/gpt-4o', label: 'GPT-4o (OR)', supportsVision: true, badge: '#2 חכם' },
+      { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash (OR)', supportsVision: true, badge: '#3 מהיר' },
+      { id: 'deepseek/deepseek-r1', label: 'DeepSeek R1 (OR)', supportsVision: false, badge: '#4 חשיבה' },
+    ],
+  },
+  deepseek: {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    shortName: 'DeepSeek',
+    secretKey: 'deepseek_api_key',
+    requiresKey: true,
+    defaultModel: 'deepseek-reasoner',
+    helpUrl: 'https://platform.deepseek.com/api_keys',
+    models: [
+      { id: 'deepseek-reasoner', label: 'DeepSeek R1', supportsVision: false, badge: '#1 הכי חזק' },
+      { id: 'deepseek-chat', label: 'DeepSeek V3', supportsVision: false, badge: '#2 מהיר' },
+    ],
+  },
+  ollama: {
+    id: 'ollama',
+    name: 'Ollama (Local Offline)',
+    shortName: 'Ollama',
+    requiresKey: false,
+    isLocal: true,
+    defaultModel: 'gemma3:12b',
+    models: [
+      { id: 'gemma3:12b', label: 'Gemma 3 12B', supportsVision: true, badge: '#1 הכי חזק' },
+      { id: 'llama3.2-vision', label: 'Llama 3.2 Vision', supportsVision: true, badge: '#2 ראייה' },
+      { id: 'qwen2.5vl:7b', label: 'Qwen 2.5 VL 7B', supportsVision: true, badge: '#3 מהיר' },
+      { id: 'llama3.2', label: 'Llama 3.2', supportsVision: false, badge: '#4 קל' },
+    ],
+  },
+  lmstudio: {
+    id: 'lmstudio',
+    name: 'LM Studio (Local Offline)',
+    shortName: 'LM Studio',
+    requiresKey: false,
+    isLocal: true,
+    defaultModel: 'local-model',
+    models: [{ id: 'local-model', label: 'Active LM Studio Model', supportsVision: true, badge: '#1' }],
+  },
+};
+
+export function isAuthFailure(status: number, body: string): boolean {
+  if (status === 401) return true;
+  const lower = body.toLowerCase();
+  return (
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid_api_key') ||
+    lower.includes('incorrect api key') ||
+    lower.includes('authentication_error') ||
+    lower.includes('invalid x-api-key') ||
+    lower.includes('unauthenticated')
+  );
+}
+
+export function isRetryableModelFailure(status: number, body: string): boolean {
+  if (isAuthFailure(status, body)) return false;
+  // Retry next model in priority order on high demand (503), rate/free-tier limit (429),
+  // overloaded (529), server errors (500/502/504), or model unavailable/tier-restricted (404/403/400 model not found)
+  if ([403, 404, 429, 500, 502, 503, 504, 529].includes(status)) return true;
+  const lower = body.toLowerCase();
+  return (
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
+    lower.includes('not found') ||
+    lower.includes('not supported')
+  );
+}

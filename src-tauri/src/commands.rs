@@ -1,0 +1,624 @@
+use image::DynamicImage;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt as AutostartExt;
+use tauri_plugin_global_shortcut::GlobalShortcutExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::ai_proxy::{self, ProxyRequest, ProxySimpleResponse};
+use crate::capture::{self, CaptureSessionPayload, NormalizedRegion, ProcessedScreenshot};
+use crate::companion_server::{self, CompanionStatus};
+use crate::db::{AttachmentRecord, ConversationRecord, MessageRecord};
+use crate::oauth::{self, GoogleAuthStatus};
+use crate::pen_utils::{self, PenHardwareInfo, PenSetupResult};
+use crate::secrets;
+use crate::state::{AppState, CompanionBroadcastEvent};
+use crate::window_utils;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRuntimeInfo {
+    pub is_portable: bool,
+    pub data_dir: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuickActionCaptureEvent {
+    pub screenshot: ProcessedScreenshot,
+    pub prompt: Option<String>,
+    pub action_label: Option<String>,
+    pub custom_mode: bool,
+    /// Explicit per-capture decision whether to open the PC overlay panel
+    /// (resolved from user's Companion preference or Quick Menu toggle).
+    pub open_pc_panel: bool,
+}
+
+#[tauri::command]
+pub fn get_app_runtime_info(state: State<'_, AppState>) -> AppRuntimeInfo {
+    AppRuntimeInfo {
+        is_portable: state.is_portable,
+        data_dir: state.data_dir.to_string_lossy().to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+// ============================================================================
+// Window & Overlay Controls
+// ============================================================================
+
+#[tauri::command]
+pub fn show_main_panel(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        window_utils::force_show_above_fullscreen(&win);
+        let _ = app.emit("panel-animate-open", ());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_main_panel(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn minimize_main_panel(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.minimize();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn toggle_main_panel(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = app.emit("panel-request-close", ());
+        } else {
+            show_main_panel(app)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_exclude_from_capture(app: AppHandle, exclude: bool) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        window_utils::set_exclude_from_capture(&win, exclude)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_panel_dock_position(app: AppHandle, dock: String) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("main") {
+        window_utils::position_main_panel_dock(&win, &dock)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn start_resize_window(app: AppHandle, direction: String) -> Result<(), String> {
+    let app_clone = app.clone();
+    app.run_on_main_thread(move || {
+        if let Some(win) = app_clone.get_webview_window("main") {
+            let _ = window_utils::start_native_resize(&win, &direction);
+        }
+    })
+    .map_err(|e| format!("Failed dispatching resize on main thread: {e}"))
+}
+
+// ============================================================================
+// Screen Capture Engine (Region Select + Full Virtual Screen)
+// ============================================================================
+
+/// Hides the assistant panel, waits cleanly for Windows DWM to remove the window & drop shadow,
+/// and opens the frameless multi-monitor Region Select overlay (either Frozen or Live mode).
+#[tauri::command]
+pub async fn start_region_capture(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    freeze: Option<bool>,
+) -> Result<(), String> {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.hide();
+    }
+
+    // Resolve freeze preference (explicit arg or persisted setting, default true)
+    let should_freeze = match freeze {
+        Some(f) => f,
+        None => state
+            .db
+            .get_setting("freeze_screen_on_capture")
+            .ok()
+            .flatten()
+            .map(|v| v != "false")
+            .unwrap_or(true),
+    };
+
+    // Wait 240ms so Windows DWM completely finishes hiding the panel & its drop shadow before capture
+    tokio::time::sleep(Duration::from_millis(240)).await;
+
+    let (bounds, payload) = if should_freeze {
+        let captured = tokio::task::spawn_blocking(capture::capture_virtual_screen)
+            .await
+            .map_err(|e| format!("Capture thread panicked: {e}"))??;
+
+        let payload: CaptureSessionPayload = tokio::task::spawn_blocking({
+            let preview_img = captured.image.clone();
+            let bounds = captured.bounds;
+            let monitors = captured.monitors.clone();
+            move || {
+                let tmp = capture::CapturedVirtualScreen {
+                    image: preview_img,
+                    bounds,
+                    monitors,
+                };
+                capture::build_overlay_preview(&tmp)
+            }
+        })
+        .await
+        .map_err(|e| format!("Preview thread error: {e}"))??;
+
+        let bounds = captured.bounds;
+        {
+            let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
+            *guard = Some(captured);
+        }
+        (bounds, payload)
+    } else {
+        // Live Screen mode: screen keeps running underneath transparent overlay; snapshot taken on confirm!
+        {
+            let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
+            *guard = None;
+        }
+        let (bounds, monitors) = tokio::task::spawn_blocking(capture::get_virtual_screen_layout)
+            .await
+            .map_err(|e| format!("Monitor layout thread error: {e}"))??;
+
+        let payload = CaptureSessionPayload {
+            preview_base64: None,
+            preview_mime: None,
+            frozen: false,
+            bounds,
+            monitors,
+        };
+        (bounds, payload)
+    };
+
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        window_utils::position_overlay_on_virtual_screen(&overlay, bounds, should_freeze)?;
+        let _ = overlay.emit("capture-session-ready", payload);
+    } else {
+        return Err("Overlay window not initialized".to_string());
+    }
+
+    Ok(())
+}
+
+/// Captures the entire virtual screen (all monitors stitched) and immediately dispatches it.
+#[tauri::command]
+pub async fn capture_full_virtual_screen(
+    app: AppHandle,
+    open_pc_panel: bool,
+) -> Result<ProcessedScreenshot, String> {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.hide();
+    }
+    tokio::time::sleep(Duration::from_millis(240)).await;
+
+    let shot = tokio::task::spawn_blocking(|| {
+        let captured = capture::capture_virtual_screen()?;
+        capture::compress_in_memory(DynamicImage::ImageRgba8(captured.image), 1920, 82)
+    })
+    .await
+    .map_err(|e| format!("Full capture thread error: {e}"))??;
+
+    if open_pc_panel {
+        show_main_panel(app.clone())?;
+    }
+
+    let _ = app.emit(
+        "capture-completed",
+        QuickActionCaptureEvent {
+            screenshot: shot.clone(),
+            prompt: None,
+            action_label: Some("כל המסכים".to_string()),
+            custom_mode: true,
+            open_pc_panel,
+        },
+    );
+
+    Ok(shot)
+}
+
+/// Called by the Region Select Overlay once the user clicks an item in the Cursor-Anchored Quick Menu.
+#[tauri::command]
+pub async fn complete_region_capture(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    region: NormalizedRegion,
+    prompt: Option<String>,
+    action_label: Option<String>,
+    custom_mode: bool,
+    open_pc_panel: bool,
+) -> Result<(), String> {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.hide();
+    }
+
+    let frozen_capture = {
+        let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
+        guard.take()
+    };
+
+    let captured = match frozen_capture {
+        Some(buf) => buf,
+        None => {
+            // Live Screen mode: wait 160ms so the overlay scrim & quick menu disappear cleanly, then snap live screen
+            tokio::time::sleep(Duration::from_millis(160)).await;
+            tokio::task::spawn_blocking(capture::capture_virtual_screen)
+                .await
+                .map_err(|e| format!("Live capture thread panicked: {e}"))??
+        }
+    };
+
+    let shot = tokio::task::spawn_blocking(move || capture::crop_and_compress(&captured, region, 1600))
+        .await
+        .map_err(|e| format!("Crop thread error: {e}"))??;
+
+    let payload = QuickActionCaptureEvent {
+        screenshot: shot,
+        prompt,
+        action_label,
+        custom_mode,
+        open_pc_panel: open_pc_panel || custom_mode,
+    };
+
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.emit("capture-completed", payload);
+    } else {
+        let _ = app.emit("capture-completed", payload);
+    }
+
+    if open_pc_panel || custom_mode {
+        show_main_panel(app.clone())?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_region_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.hide();
+    }
+    if let Ok(mut guard) = state.pending_capture.lock() {
+        *guard = None;
+    }
+    Ok(())
+}
+
+// ============================================================================
+// Secure Secrets (Windows Credential Manager) & Google OAuth PKCE
+// ============================================================================
+
+#[tauri::command]
+pub fn save_secret(key: String, value: String) -> Result<(), String> {
+    secrets::set_secret(&key, &value)
+}
+
+#[tauri::command]
+pub fn delete_secret(key: String) -> Result<(), String> {
+    secrets::delete_secret(&key)
+}
+
+#[tauri::command]
+pub fn has_secret(key: String) -> bool {
+    secrets::has_secret(&key)
+}
+
+#[tauri::command]
+pub async fn google_oauth_sign_in(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    client_id: String,
+    client_secret: Option<String>,
+) -> Result<GoogleAuthStatus, String> {
+    oauth::start_google_oauth_flow(&state.http_client, client_id, client_secret, |url| {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| format!("Failed to open browser: {e}"))
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn google_oauth_status() -> GoogleAuthStatus {
+    oauth::get_google_auth_status()
+}
+
+#[tauri::command]
+pub fn google_oauth_sign_out() -> Result<(), String> {
+    oauth::sign_out_google()
+}
+
+// ============================================================================
+// CORS-Free Streaming AI HTTP Proxy
+// ============================================================================
+
+#[tauri::command]
+pub async fn ai_proxy_request(
+    state: State<'_, AppState>,
+    req: ProxyRequest,
+) -> Result<ProxySimpleResponse, String> {
+    ai_proxy::execute_simple_request(&state, req).await
+}
+
+#[tauri::command]
+pub async fn ai_proxy_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: ProxyRequest,
+) -> Result<(), String> {
+    ai_proxy::execute_streaming_request(app, &state, req).await
+}
+
+#[tauri::command]
+pub fn ai_proxy_cancel(state: State<'_, AppState>, request_id: String) {
+    ai_proxy::cancel_stream(&state, &request_id);
+}
+
+// ============================================================================
+// SQLite Conversations, Messages & Settings (with Live Companion Broadcast)
+// ============================================================================
+
+#[tauri::command]
+pub fn db_get_setting(state: State<'_, AppState>, key: String) -> Result<Option<String>, String> {
+    state.db.get_setting(&key)
+}
+
+#[tauri::command]
+pub fn db_set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+    state.db.set_setting(&key, &value)
+}
+
+#[tauri::command]
+pub fn db_list_conversations(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Result<Vec<ConversationRecord>, String> {
+    state.db.list_conversations(limit.unwrap_or(100))
+}
+
+#[tauri::command]
+pub fn db_create_conversation(
+    state: State<'_, AppState>,
+    title: String,
+    topic: String,
+    summary: String,
+) -> Result<ConversationRecord, String> {
+    let rec = state.db.create_conversation(&title, &topic, &summary)?;
+    let _ = state
+        .companion
+        .broadcast_tx
+        .send(CompanionBroadcastEvent::ConversationsUpdated);
+    Ok(rec)
+}
+
+#[tauri::command]
+pub fn db_update_conversation(
+    state: State<'_, AppState>,
+    id: String,
+    title: Option<String>,
+    topic: Option<String>,
+    summary: Option<String>,
+) -> Result<(), String> {
+    state.db.update_conversation(
+        &id,
+        title.as_deref(),
+        topic.as_deref(),
+        summary.as_deref(),
+    )?;
+    let _ = state
+        .companion
+        .broadcast_tx
+        .send(CompanionBroadcastEvent::ConversationsUpdated);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn db_delete_conversation(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.delete_conversation(&id)?;
+    let _ = state
+        .companion
+        .broadcast_tx
+        .send(CompanionBroadcastEvent::ConversationsUpdated);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn db_get_messages(
+    state: State<'_, AppState>,
+    conversation_id: String,
+) -> Result<Vec<MessageRecord>, String> {
+    state.db.get_messages(&conversation_id)
+}
+
+#[tauri::command]
+pub fn db_add_message(
+    state: State<'_, AppState>,
+    conversation_id: String,
+    role: String,
+    content: String,
+    model_used: Option<String>,
+    provider_used: Option<String>,
+    attachments: Vec<AttachmentRecord>,
+) -> Result<MessageRecord, String> {
+    let msg = state.db.add_message(
+        &conversation_id,
+        &role,
+        &content,
+        model_used.as_deref(),
+        provider_used.as_deref(),
+        &attachments,
+    )?;
+    let _ = state
+        .companion
+        .broadcast_tx
+        .send(CompanionBroadcastEvent::MessageAdded {
+            conversation_id: conversation_id.clone(),
+            message: msg.clone(),
+        });
+    let _ = state
+        .companion
+        .broadcast_tx
+        .send(CompanionBroadcastEvent::ConversationsUpdated);
+    Ok(msg)
+}
+
+#[tauri::command]
+pub fn db_update_message_content(
+    state: State<'_, AppState>,
+    message_id: String,
+    content: String,
+) -> Result<(), String> {
+    state.db.update_message_content(&message_id, &content)
+}
+
+#[tauri::command]
+pub fn db_move_messages_to_new_chat(
+    state: State<'_, AppState>,
+    message_ids: Vec<String>,
+    new_title: String,
+    new_topic: String,
+) -> Result<ConversationRecord, String> {
+    let conv = state
+        .db
+        .move_messages_to_new_conversation(&message_ids, &new_title, &new_topic)?;
+    let _ = state
+        .companion
+        .broadcast_tx
+        .send(CompanionBroadcastEvent::ConversationsUpdated);
+    Ok(conv)
+}
+
+// ============================================================================
+// Companion LAN Server Commands & Live Streaming Broadcast
+// ============================================================================
+
+#[tauri::command]
+pub fn companion_get_status(state: State<'_, AppState>) -> CompanionStatus {
+    companion_server::get_status(&state.companion)
+}
+
+#[tauri::command]
+pub async fn companion_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    port: u16,
+    pin: Option<String>,
+) -> Result<CompanionStatus, String> {
+    companion_server::start_server(
+        app,
+        state.db.clone(),
+        state.companion.clone(),
+        state.companion_dist_dir.clone(),
+        port,
+        pin,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn companion_stop(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CompanionStatus, String> {
+    companion_server::stop_server(&state.companion, &app).await;
+    Ok(companion_server::get_status(&state.companion))
+}
+
+#[tauri::command]
+pub fn companion_broadcast_stream(
+    state: State<'_, AppState>,
+    event: CompanionBroadcastEvent,
+) -> Result<(), String> {
+    let _ = state.companion.broadcast_tx.send(event);
+    Ok(())
+}
+
+// ============================================================================
+// System Integration: Auto-Start & Global Hotkey
+// ============================================================================
+
+#[tauri::command]
+pub fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|e| format!("Failed checking autostart: {e}"))
+}
+
+#[tauri::command]
+pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
+    if enabled {
+        app.autolaunch()
+            .enable()
+            .map_err(|e| format!("Failed enabling autostart: {e}"))
+    } else {
+        app.autolaunch()
+            .disable()
+            .map_err(|e| format!("Failed disabling autostart: {e}"))
+    }
+}
+
+#[tauri::command]
+pub fn register_capture_hotkey(app: AppHandle, shortcut: String) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    let shortcut_str = shortcut.trim().to_string();
+    if shortcut_str.is_empty() {
+        return Ok(());
+    }
+    gs.on_shortcut(shortcut_str.as_str(), move |app_handle, _sc, event| {
+        if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+            let _ = app_handle.emit("hotkey-capture-triggered", ());
+        }
+    })
+    .map_err(|e| format!("Failed to register global shortcut '{shortcut_str}': {e}"))?;
+    Ok(())
+}
+
+// ============================================================================
+// Windows Pen & Stylus Detection + Shortcut Setup
+// ============================================================================
+
+#[tauri::command]
+pub fn detect_pen_hardware(app: AppHandle) -> PenHardwareInfo {
+    pen_utils::detect_pen_hardware(&app)
+}
+
+#[tauri::command]
+pub async fn setup_windows_pen_capture(
+    app: AppHandle,
+    open_settings: bool,
+) -> Result<PenSetupResult, String> {
+    tokio::task::spawn_blocking(move || pen_utils::setup_windows_pen_capture_action(&app, open_settings))
+        .await
+        .map_err(|e| format!("Pen setup task failed: {e}"))?
+}
+
+#[tauri::command]
+pub fn open_windows_pen_settings() -> Result<(), String> {
+    pen_utils::open_windows_pen_settings_only()
+}
+
+#[tauri::command]
+pub fn reveal_capture_helper(app: AppHandle) -> Result<(), String> {
+    pen_utils::reveal_capture_helper_in_explorer(&app)
+}

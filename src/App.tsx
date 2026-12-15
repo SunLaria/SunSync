@@ -1,0 +1,284 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { getDirection, STRINGS } from '@shared/i18n';
+import type { CompanionStatus, QuickActionCaptureEvent } from '@shared/types';
+import { tauriApi } from '@/lib/tauri';
+import { useAppStore } from '@/store/useAppStore';
+import { ChatView } from './components/ChatView';
+import { Header } from './components/Header';
+import { HistoryDrawer } from './components/HistoryDrawer';
+import { ImageLightbox } from './components/ImageLightbox';
+import { OnboardingWizard } from './components/OnboardingWizard';
+import { SettingsModal } from './components/SettingsModal';
+
+export const App: React.FC = () => {
+  const {
+    initialized,
+    init,
+    settings,
+    isPinned,
+    isStreaming,
+    historyOpen,
+    settingsOpen,
+    lightboxImage,
+    setLightboxImage,
+  } = useAppStore();
+
+  const [animState, setAnimState] = useState<'opening' | 'idle' | 'closing'>('opening');
+  const animStateRef = useRef(animState);
+  animStateRef.current = animState;
+
+  const [pointerInside, setPointerInside] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
+  const lastActivityRef = useRef<number>(Date.now());
+
+  const markActivity = useCallback(() => {
+    lastActivityRef.current = Date.now();
+  }, []);
+
+  // Clear the CSS slide-in animation transform once open finishes so native Win32 resizing is silky smooth
+  useEffect(() => {
+    if (animState !== 'opening') return;
+    const t = window.setTimeout(() => setAnimState('idle'), 240);
+    return () => window.clearTimeout(t);
+  }, [animState]);
+
+  // Stable callback (uses ref instead of state dep) so global Tauri listeners are NEVER torn down mid-event!
+  const triggerAnimatedClose = useCallback(() => {
+    if (animStateRef.current === 'closing') return;
+    setAnimState('closing');
+    setTimeout(() => {
+      tauriApi.hideMainPanel().catch(() => {});
+      setAnimState('idle');
+    }, 185);
+  }, []);
+
+  useEffect(() => {
+    init();
+  }, [init]);
+
+  // Register global Tauri backend event listeners ONCE for the entire app lifetime.
+  // Always reads fresh store actions via `useAppStore.getState()` so events are NEVER missed!
+  useEffect(() => {
+    let active = true;
+    const unlisteners: Array<() => void> = [];
+
+    const setup = async () => {
+      const u1 = await tauriApi.listen('panel-animate-open', () => {
+        if (!active) return;
+        setAnimState('opening');
+        markActivity();
+      });
+      const u2 = await tauriApi.listen('panel-request-close', () => {
+        if (!active) return;
+        triggerAnimatedClose();
+      });
+      const u3 = await tauriApi.listen('hotkey-capture-triggered', () => {
+        if (!active) return;
+        tauriApi.startRegionCapture().catch(console.error);
+      });
+      const u4 = await tauriApi.listen('tray-capture-full', () => {
+        if (!active) return;
+        const openPc = useAppStore.getState().shouldOpenPcPanelNow();
+        tauriApi.captureFullVirtualScreen(openPc).catch(console.error);
+      });
+      const u5 = await tauriApi.listen<QuickActionCaptureEvent>('capture-completed', (evt) => {
+        if (!active) return;
+        markActivity();
+        useAppStore.getState().handleCaptureCompleted(evt).catch(console.error);
+      });
+      const u6 = await tauriApi.listen('open-settings', () => {
+        if (!active) return;
+        useAppStore.getState().openSettings('providers');
+      });
+      const u7 = await tauriApi.listen<CompanionStatus>('companion-status-changed', (status) => {
+        if (!active) return;
+        useAppStore.getState().setCompanionStatus(status);
+      });
+      const u8 = await tauriApi.listen<{ conversationId: string; prompt: string }>(
+        'companion-followup-request',
+        ({ conversationId, prompt }) => {
+          if (!active) return;
+          const st = useAppStore.getState();
+          if (st.shouldOpenPcPanelNow()) {
+            tauriApi.showMainPanel().catch(() => {});
+          }
+          st.sendMessage(prompt, { targetConversationId: conversationId }).catch(console.error);
+        }
+      );
+      const u9 = await tauriApi.listen<{ conversationId: string; messageId: string }>(
+        'companion-regenerate-request',
+        async ({ conversationId, messageId }) => {
+          if (!active) return;
+          const st = useAppStore.getState();
+          if (st.activeConversationId !== conversationId) {
+            await st.selectConversation(conversationId);
+          }
+          useAppStore.getState().regenerateResponse(messageId).catch(console.error);
+        }
+      );
+      const u10 = await tauriApi.listen('app-shortcut-launched', () => {
+        if (!active) return;
+        const st = useAppStore.getState();
+        if (!st.isStreaming) {
+          st.startNewConversation();
+        }
+      });
+
+      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9, u10);
+    };
+
+    setup();
+    return () => {
+      active = false;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [markActivity, triggerAnimatedClose]);
+
+  // Esc hides panel when no sub-modal is open
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !lightboxImage && !settingsOpen && !historyOpen) {
+        triggerAnimatedClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [historyOpen, lightboxImage, settingsOpen, triggerAnimatedClose]);
+
+  // Smart Auto-Hide Timer:
+  // Only hides when pointer is outside, not pinned, not streaming, not typing, and no modal open.
+  useEffect(() => {
+    if (!settings.autoHideEnabled) return;
+    const interval = window.setInterval(() => {
+      if (
+        isPinned ||
+        pointerInside ||
+        inputFocused ||
+        isStreaming ||
+        historyOpen ||
+        settingsOpen ||
+        Boolean(lightboxImage) ||
+        !settings.onboardingCompleted
+      ) {
+        lastActivityRef.current = Date.now();
+        return;
+      }
+
+      const elapsedSec = (Date.now() - lastActivityRef.current) / 1000;
+      if (elapsedSec >= settings.autoHideSeconds) {
+        triggerAnimatedClose();
+      }
+    }, 500);
+
+    return () => window.clearInterval(interval);
+  }, [
+    historyOpen,
+    inputFocused,
+    isPinned,
+    isStreaming,
+    lightboxImage,
+    pointerInside,
+    settings.autoHideEnabled,
+    settings.autoHideSeconds,
+    settings.onboardingCompleted,
+    settingsOpen,
+    triggerAnimatedClose,
+  ]);
+
+  const beginResize =
+    (dir: 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw') =>
+    (e: React.PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      e.preventDefault();
+      e.stopPropagation();
+      markActivity();
+      tauriApi.startResizeWindow(dir).catch(() => {});
+    };
+
+  const animClass =
+    animState === 'closing'
+      ? 'animate-panel-out'
+      : animState === 'opening'
+        ? 'animate-panel-in'
+        : '';
+
+  const dir = getDirection(settings.language);
+  const t = STRINGS[settings.language];
+
+  return (
+    <div dir={dir} className="relative h-full w-full overflow-hidden">
+      <div
+        onPointerEnter={() => {
+          setPointerInside(true);
+          markActivity();
+        }}
+        onPointerLeave={() => {
+          setPointerInside(false);
+          markActivity();
+        }}
+        onPointerMove={markActivity}
+        className={`${
+          settings.uiStyle === 'classic'
+            ? 'bg-[#ffffff] dark:bg-[#0f1117] shadow-xl'
+            : 'sunsync-glass-shell'
+        } relative flex h-full w-full flex-col overflow-hidden rounded-[16px] border border-black/15 text-ink dark:border-white/[0.14] ${animClass}`}
+      >
+        <Header onClosePanel={triggerAnimatedClose} />
+
+        <div className={settingsOpen ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
+          {!initialized ? (
+            <div className="flex flex-1 items-center justify-center text-xs text-ink-muted">
+              {t.loading}
+            </div>
+          ) : !settings.onboardingCompleted ? (
+            <OnboardingWizard />
+          ) : (
+            <ChatView onUserActivity={markActivity} onInputFocusChange={setInputFocused} />
+          )}
+        </div>
+
+        <HistoryDrawer />
+        <SettingsModal />
+        <ImageLightbox src={lightboxImage} onClose={() => setLightboxImage(null)} />
+      </div>
+
+      {/* Physical 8-directional Win32 resize handles (strictly physical LTR coordinates) */}
+      <div dir="ltr" className="pointer-events-none fixed inset-0 z-[60]">
+        {/* Edges */}
+        <div
+          onPointerDown={beginResize('n')}
+          className="pointer-events-auto absolute left-3 right-3 top-0 h-[5px] cursor-ns-resize"
+        />
+        <div
+          onPointerDown={beginResize('s')}
+          className="pointer-events-auto absolute bottom-0 left-3 right-3 h-[6px] cursor-ns-resize"
+        />
+        <div
+          onPointerDown={beginResize('w')}
+          className="pointer-events-auto absolute bottom-3 left-0 top-3 w-[6px] cursor-ew-resize"
+        />
+        <div
+          onPointerDown={beginResize('e')}
+          className="pointer-events-auto absolute bottom-3 right-0 top-3 w-[6px] cursor-ew-resize"
+        />
+        {/* Corners */}
+        <div
+          onPointerDown={beginResize('nw')}
+          className="pointer-events-auto absolute left-0 top-0 h-3.5 w-3.5 cursor-nwse-resize"
+        />
+        <div
+          onPointerDown={beginResize('ne')}
+          className="pointer-events-auto absolute right-0 top-0 h-3.5 w-3.5 cursor-nesw-resize"
+        />
+        <div
+          onPointerDown={beginResize('sw')}
+          className="pointer-events-auto absolute bottom-0 left-0 h-3.5 w-3.5 cursor-nesw-resize"
+        />
+        <div
+          onPointerDown={beginResize('se')}
+          className="pointer-events-auto absolute bottom-0 right-0 h-3.5 w-3.5 cursor-nwse-resize"
+        />
+      </div>
+    </div>
+  );
+};

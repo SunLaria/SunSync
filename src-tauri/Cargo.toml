@@ -1,0 +1,73 @@
+[package]
+name = "study-lens-ai"
+version = "1.0.0"
+description = "Universal AI Study Assistant Overlay for Windows with Live Companion Sync"
+authors = ["StudyLens AI"]
+edition = "2021"
+
+[lib]
+name = "study_lens_ai_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+futures-util = "0.3"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+thiserror = "2"
+anyhow = "1"
+
+# Local SQLite database (bundled for zero external DLL dependencies / portable builds)
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Windows Credential Manager secure storage
+keyring = { version = "3", features = ["windows-native"] }
+
+# DPI-aware multi-monitor capture & fast in-memory image processing
+xcap = "0.2"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+base64 = "0.22"
+
+# HTTP client for streaming AI proxy & Google OAuth token exchange
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+
+# Google OAuth 2.0 PKCE local callback server + crypto
+tiny_http = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+url = "2"
+
+# Built-in LAN Companion Server (HTTP + WebSockets + static PWA serving)
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+local-ip-address = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Pointer",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_Graphics_Gdi",
+] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

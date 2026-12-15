@@ -1,0 +1,1004 @@
+import { create } from 'zustand';
+import {
+  DEFAULT_FOLLOWUP_CHIPS_EN,
+  DEFAULT_FOLLOWUP_CHIPS_HE,
+  DEFAULT_QUICK_ACTIONS,
+  DEFAULT_QUICK_ACTIONS_EN,
+  DEFAULT_SETTINGS,
+  DEFAULT_SYSTEM_PROMPT_EN,
+  DEFAULT_SYSTEM_PROMPT_HE,
+  type AppRuntimeInfo,
+  type AppSettings,
+  type AttachmentRecord,
+  type ChatFontFamily,
+  type CompanionStatus,
+  type ConversationRecord,
+  type GoogleAuthStatus,
+  type MessageRecord,
+  type ProcessedScreenshot,
+  type ProviderId,
+  type QuickActionCaptureEvent,
+} from '@shared/types';
+
+const FONT_STACKS: Record<ChatFontFamily, string> = {
+  system: "'Inter', 'Heebo', 'Segoe UI', system-ui, -apple-system, sans-serif",
+  segoe: "'Segoe UI', system-ui, sans-serif",
+  heebo: "'Heebo', 'Segoe UI', Arial, sans-serif",
+  arial: "Arial, 'Helvetica Neue', sans-serif",
+  mono: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
+};
+
+function applyTypography(fontFamily: ChatFontFamily, fontSize: number) {
+  if (typeof document === 'undefined') return;
+  const clamped = Math.max(11, Math.min(18, Math.round(fontSize || 13)));
+  document.documentElement.style.setProperty('--chat-font-size', `${clamped}px`);
+  document.documentElement.style.setProperty(
+    '--chat-font-family',
+    FONT_STACKS[fontFamily] ?? FONT_STACKS.system
+  );
+}
+import { applyDocumentLanguage } from '@shared/i18n';
+import { tauriApi } from '@/lib/tauri';
+import {
+  discoverAllConfiguredModels,
+  discoverModelsForProvider,
+  getEffectiveModels,
+  type DynamicModelMap,
+} from '@/services/ai/modelDiscovery';
+import { createAIProvider, streamWithPriorityFallback } from '@/services/ai/registry';
+import { classifyCompletedExchange } from '@/services/ai/router';
+import type { ModelOption } from '@/services/ai/types';
+
+export interface RoutingNotice {
+  conversationId: string;
+  title: string;
+  topic: string;
+  action: 'append' | 'create';
+  messageIds: string[];
+}
+
+interface AppStoreState {
+  initialized: boolean;
+  runtimeInfo: AppRuntimeInfo;
+  settings: AppSettings;
+  dynamicModels: DynamicModelMap;
+  modelsSyncing: boolean;
+  googleAuth: GoogleAuthStatus;
+  companionStatus: CompanionStatus;
+
+  // Panel & modal state
+  isPinned: boolean;
+  historyOpen: boolean;
+  settingsOpen: boolean;
+  settingsInitialTab: 'providers' | 'companion' | 'capture' | 'general';
+  lightboxImage: string | null;
+
+  // Conversations & chat state
+  conversations: ConversationRecord[];
+  activeConversationId: string | null;
+  messages: MessageRecord[];
+  pendingAttachments: AttachmentRecord[];
+  focusInputTrigger: number;
+
+  // Streaming state
+  isStreaming: boolean;
+  streamingMessageId: string | null;
+  streamError: string | null;
+  fallbackNotice: string | null;
+  routingNotice: RoutingNotice | null;
+  abortController: AbortController | null;
+
+  // Actions
+  init: () => Promise<void>;
+  syncModels: (providerId?: ProviderId) => Promise<void>;
+  setProviderDiscoveredModels: (providerId: ProviderId, models: ModelOption[]) => Promise<void>;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  setProviderAndModel: (provider: ProviderId, model?: string) => Promise<void>;
+  refreshGoogleAuth: () => Promise<void>;
+  refreshCompanionStatus: () => Promise<void>;
+  setCompanionStatus: (status: CompanionStatus) => void;
+  togglePin: () => void;
+  setHistoryOpen: (open: boolean) => void;
+  openSettings: (tab?: 'providers' | 'companion' | 'capture' | 'general') => void;
+  closeSettings: () => void;
+  setLightboxImage: (src: string | null) => void;
+
+  // Conversations
+  refreshConversations: () => Promise<void>;
+  selectConversation: (id: string) => Promise<void>;
+  startNewConversation: () => void;
+  renameConversation: (id: string, title: string, topic?: string) => Promise<void>;
+  deleteConversation: (id: string) => Promise<void>;
+  moveRoutedMessagesToNewChat: () => Promise<void>;
+  dismissRoutingNotice: () => void;
+
+  // Attachments & Sending
+  addPendingScreenshot: (shot: ProcessedScreenshot) => void;
+  removePendingAttachment: (id: string) => void;
+  clearPendingAttachments: () => void;
+  sendMessage: (
+    prompt: string,
+    opts?: {
+      attachments?: AttachmentRecord[];
+      useSmartRouting?: boolean;
+      targetConversationId?: string;
+    }
+  ) => Promise<void>;
+  handleCaptureCompleted: (evt: QuickActionCaptureEvent) => Promise<void>;
+  regenerateResponse: (assistantMessageId: string) => Promise<void>;
+  stopStreaming: () => void;
+  shouldOpenPcPanelNow: () => boolean;
+}
+
+const SETTINGS_KEY = 'app_settings_v1';
+const CACHED_MODELS_KEY = 'cached_models_v3';
+
+export const useAppStore = create<AppStoreState>((set, get) => ({
+  initialized: false,
+  runtimeInfo: { isPortable: false, dataDir: '', version: '1.0.0' },
+  settings: DEFAULT_SETTINGS,
+  dynamicModels: {},
+  modelsSyncing: false,
+  googleAuth: { signedIn: false, email: null, expiresAt: null },
+  companionStatus: {
+    running: false,
+    port: 17842,
+    lanIp: '127.0.0.1',
+    url: 'http://127.0.0.1:17842',
+    connectedClients: 0,
+    pinEnabled: false,
+    pin: null,
+  },
+
+  isPinned: false,
+  historyOpen: false,
+  settingsOpen: false,
+  settingsInitialTab: 'providers',
+  lightboxImage: null,
+
+  conversations: [],
+  activeConversationId: null,
+  messages: [],
+  pendingAttachments: [],
+  focusInputTrigger: 0,
+
+  isStreaming: false,
+  streamingMessageId: null,
+  streamError: null,
+  fallbackNotice: null,
+  routingNotice: null,
+  abortController: null,
+
+  init: async () => {
+    try {
+      const [rawSettings, rawCachedModels, runtimeInfo, googleAuth, companionStatus, conversations] =
+        await Promise.all([
+          tauriApi.dbGetSetting(SETTINGS_KEY),
+          tauriApi.dbGetSetting(CACHED_MODELS_KEY),
+          tauriApi.getRuntimeInfo(),
+          tauriApi.googleOAuthStatus(),
+          tauriApi.companionGetStatus(),
+          tauriApi.dbListConversations(100),
+        ]);
+
+      let mergedSettings: AppSettings = { ...DEFAULT_SETTINGS };
+      if (rawSettings) {
+        try {
+          const parsed = JSON.parse(rawSettings);
+          mergedSettings = { ...DEFAULT_SETTINGS, ...parsed };
+        } catch {
+          // ignore malformed stored settings
+        }
+      }
+
+      let cachedModels: DynamicModelMap = {};
+      if (rawCachedModels) {
+        try {
+          cachedModels = JSON.parse(rawCachedModels) as DynamicModelMap;
+        } catch {
+          // ignore
+        }
+      }
+
+      // Migrate legacy Ctrl+Shift+Space hotkey to Ctrl+Shift+Backquote (avoids video player conflicts)
+      if (mergedSettings.hotkey === 'CommandOrControl+Shift+Space') {
+        mergedSettings.hotkey = 'CommandOrControl+Shift+Backquote';
+        await tauriApi.dbSetSetting(SETTINGS_KEY, JSON.stringify(mergedSettings)).catch(() => {});
+        await tauriApi.dbSetSetting('hotkey', mergedSettings.hotkey).catch(() => {});
+        await tauriApi.registerCaptureHotkey(mergedSettings.hotkey).catch(() => {});
+      }
+
+      // Before onboarding is completed (initial launch), always show the #1 priority model for aesthetics.
+      // Once the user finishes onboarding or explicitly chooses a model, their selection is preserved.
+      if (!mergedSettings.onboardingCompleted) {
+        const topModel = getEffectiveModels(mergedSettings.activeProvider, cachedModels)[0]?.id;
+        if (topModel && mergedSettings.activeModel !== topModel) {
+          mergedSettings.activeModel = topModel;
+          await tauriApi.dbSetSetting(SETTINGS_KEY, JSON.stringify(mergedSettings)).catch(() => {});
+        }
+      }
+
+      // Apply theme, UI style, typography & document language/direction immediately
+      document.documentElement.classList.toggle('dark', mergedSettings.theme === 'dark');
+      document.documentElement.dataset.uiStyle =
+        mergedSettings.uiStyle === 'classic' ? 'classic' : 'glass';
+      applyDocumentLanguage(mergedSettings.language);
+      applyTypography(mergedSettings.chatFontFamily, mergedSettings.chatFontSize);
+
+      // Apply exclude-from-capture window affinity
+      await tauriApi.setExcludeFromCapture(mergedSettings.excludeFromCapture).catch(() => {});
+
+      // Always start on a clean New Chat when launching the app (previous chats stay in History!)
+      const activeConversationId: string | null = null;
+      const messages: MessageRecord[] = [];
+
+      set({
+        initialized: true,
+        runtimeInfo,
+        settings: mergedSettings,
+        dynamicModels: cachedModels,
+        googleAuth,
+        companionStatus,
+        conversations,
+        activeConversationId,
+        messages,
+      });
+
+      // Automatically refresh live available models for all configured AI providers on every launch!
+      get()
+        .syncModels()
+        .catch(() => {});
+    } catch (e) {
+      console.error('Init failed:', e);
+      set({ initialized: true });
+    }
+  },
+
+  syncModels: async (providerId) => {
+    set({ modelsSyncing: true });
+    try {
+      const { settings, dynamicModels } = get();
+      let updated: DynamicModelMap = { ...dynamicModels };
+
+      if (providerId) {
+        const list = await discoverModelsForProvider(providerId, settings);
+        if (list.length > 0) {
+          updated[providerId] = list;
+        }
+      } else {
+        const fresh = await discoverAllConfiguredModels(settings);
+        updated = { ...updated, ...fresh };
+      }
+
+      set({ dynamicModels: updated });
+      await tauriApi.dbSetSetting(CACHED_MODELS_KEY, JSON.stringify(updated)).catch(() => {});
+
+      // Keep #1 model selected on initial launch before onboarding finishes
+      const freshSettings = get().settings;
+      if (!freshSettings.onboardingCompleted) {
+        const topModel = getEffectiveModels(freshSettings.activeProvider, updated)[0]?.id;
+        if (topModel && freshSettings.activeModel !== topModel) {
+          await get().updateSettings({ activeModel: topModel });
+        }
+      }
+    } finally {
+      set({ modelsSyncing: false });
+    }
+  },
+
+  setProviderDiscoveredModels: async (providerId, models) => {
+    if (!models.length) return;
+    const updated: DynamicModelMap = { ...get().dynamicModels, [providerId]: models };
+    set({ dynamicModels: updated });
+    await tauriApi.dbSetSetting(CACHED_MODELS_KEY, JSON.stringify(updated)).catch(() => {});
+  },
+
+  updateSettings: async (patch) => {
+    const prev = get().settings;
+    const next: AppSettings = { ...prev, ...patch };
+
+    // When switching language, automatically swap default Quick Actions / Chips / System Prompt if unmodified
+    if (patch.language && patch.language !== prev.language) {
+      const toEn = patch.language === 'en';
+      if (
+        JSON.stringify(prev.quickActions) ===
+        JSON.stringify(toEn ? DEFAULT_QUICK_ACTIONS : DEFAULT_QUICK_ACTIONS_EN)
+      ) {
+        next.quickActions = toEn ? DEFAULT_QUICK_ACTIONS_EN : DEFAULT_QUICK_ACTIONS;
+      }
+      if (
+        JSON.stringify(prev.followUpChips) ===
+        JSON.stringify(toEn ? DEFAULT_FOLLOWUP_CHIPS_HE : DEFAULT_FOLLOWUP_CHIPS_EN)
+      ) {
+        next.followUpChips = toEn ? DEFAULT_FOLLOWUP_CHIPS_EN : DEFAULT_FOLLOWUP_CHIPS_HE;
+      }
+      if (
+        prev.systemPrompt === (toEn ? DEFAULT_SYSTEM_PROMPT_HE : DEFAULT_SYSTEM_PROMPT_EN)
+      ) {
+        next.systemPrompt = toEn ? DEFAULT_SYSTEM_PROMPT_EN : DEFAULT_SYSTEM_PROMPT_HE;
+      }
+    }
+
+    set({ settings: next });
+
+    document.documentElement.classList.toggle('dark', next.theme === 'dark');
+    document.documentElement.dataset.uiStyle = next.uiStyle === 'classic' ? 'classic' : 'glass';
+    applyDocumentLanguage(next.language);
+    applyTypography(next.chatFontFamily, next.chatFontSize);
+
+    await tauriApi.dbSetSetting(SETTINGS_KEY, JSON.stringify(next));
+
+    // Persist key individual settings read directly by Rust startup
+    if (patch.hotkey !== undefined && patch.hotkey !== prev.hotkey) {
+      await tauriApi.dbSetSetting('hotkey', next.hotkey);
+      await tauriApi.registerCaptureHotkey(next.hotkey).catch((e) => console.error(e));
+    }
+    if (patch.excludeFromCapture !== undefined) {
+      await tauriApi.setExcludeFromCapture(next.excludeFromCapture).catch(() => {});
+    }
+    if (patch.freezeScreenOnCapture !== undefined) {
+      await tauriApi.dbSetSetting('freeze_screen_on_capture', String(next.freezeScreenOnCapture));
+    }
+    if (patch.panelDock !== undefined) {
+      await tauriApi.dbSetSetting('panel_dock', next.panelDock);
+      await tauriApi.setPanelDockPosition(next.panelDock).catch(() => {});
+    }
+    if (patch.autoStartEnabled !== undefined) {
+      await tauriApi.setAutostartEnabled(next.autoStartEnabled).catch(() => {});
+    }
+    if (
+      patch.companionEnabled !== undefined ||
+      patch.companionPort !== undefined ||
+      patch.companionPin !== undefined
+    ) {
+      await tauriApi.dbSetSetting('companion_enabled', String(next.companionEnabled));
+      await tauriApi.dbSetSetting('companion_port', String(next.companionPort));
+      await tauriApi.dbSetSetting('companion_pin', next.companionPin);
+
+      if (next.companionEnabled) {
+        const status = await tauriApi
+          .companionStart(next.companionPort, next.companionPin)
+          .catch(() => get().companionStatus);
+        set({ companionStatus: status });
+      } else {
+        const status = await tauriApi.companionStop().catch(() => get().companionStatus);
+        set({ companionStatus: status });
+      }
+    }
+    if (patch.companionPcBehavior !== undefined) {
+      await tauriApi.dbSetSetting('companion_pc_behavior', next.companionPcBehavior);
+      await tauriApi
+        .companionBroadcast({
+          type: 'settings_sync',
+          open_pc_when_companion_active: next.companionPcBehavior,
+        })
+        .catch(() => {});
+    }
+  },
+
+  setProviderAndModel: async (provider, model) => {
+    const models = getEffectiveModels(provider, get().dynamicModels);
+    const resolvedModel = model ?? models[0]?.id ?? '';
+    await get().updateSettings({
+      activeProvider: provider,
+      activeModel: resolvedModel,
+    });
+  },
+
+  refreshGoogleAuth: async () => {
+    const googleAuth = await tauriApi.googleOAuthStatus();
+    set({ googleAuth });
+  },
+
+  refreshCompanionStatus: async () => {
+    const companionStatus = await tauriApi.companionGetStatus();
+    set({ companionStatus });
+  },
+
+  setCompanionStatus: (companionStatus) => set({ companionStatus }),
+
+  togglePin: () => set((s) => ({ isPinned: !s.isPinned })),
+  setHistoryOpen: (open) => set({ historyOpen: open }),
+  openSettings: (tab = 'providers') => set({ settingsOpen: true, settingsInitialTab: tab }),
+  closeSettings: () => set({ settingsOpen: false }),
+  setLightboxImage: (src) => set({ lightboxImage: src }),
+
+  refreshConversations: async () => {
+    const conversations = await tauriApi.dbListConversations(100);
+    set({ conversations });
+  },
+
+  selectConversation: async (id) => {
+    const messages = await tauriApi.dbGetMessages(id);
+    set({
+      activeConversationId: id,
+      messages,
+      historyOpen: false,
+      streamError: null,
+      routingNotice: null,
+    });
+  },
+
+  startNewConversation: () => {
+    set({
+      activeConversationId: null,
+      messages: [],
+      streamError: null,
+      routingNotice: null,
+      historyOpen: false,
+      focusInputTrigger: get().focusInputTrigger + 1,
+    });
+  },
+
+  renameConversation: async (id, title, topic) => {
+    await tauriApi.dbUpdateConversation(id, { title, topic });
+    await get().refreshConversations();
+  },
+
+  deleteConversation: async (id) => {
+    await tauriApi.dbDeleteConversation(id);
+    const conversations = await tauriApi.dbListConversations(100);
+    const active = get().activeConversationId;
+    if (active === id) {
+      if (conversations.length > 0) {
+        const msgs = await tauriApi.dbGetMessages(conversations[0].id);
+        set({ conversations, activeConversationId: conversations[0].id, messages: msgs });
+      } else {
+        set({ conversations, activeConversationId: null, messages: [] });
+      }
+    } else {
+      set({ conversations });
+    }
+  },
+
+  moveRoutedMessagesToNewChat: async () => {
+    const notice = get().routingNotice;
+    if (!notice || notice.messageIds.length === 0) return;
+    const conv = await tauriApi.dbMoveMessagesToNewChat(
+      notice.messageIds,
+      'שיחה חדשה',
+      'כללי'
+    );
+    const [conversations, messages] = await Promise.all([
+      tauriApi.dbListConversations(100),
+      tauriApi.dbGetMessages(conv.id),
+    ]);
+    set({
+      conversations,
+      activeConversationId: conv.id,
+      messages,
+      routingNotice: null,
+    });
+  },
+
+  dismissRoutingNotice: () => set({ routingNotice: null }),
+
+  addPendingScreenshot: (shot) => {
+    const att: AttachmentRecord = {
+      id: crypto.randomUUID(),
+      mimeType: shot.mimeType,
+      dataBase64: shot.dataBase64,
+      width: shot.width,
+      height: shot.height,
+    };
+    set((s) => ({ pendingAttachments: [...s.pendingAttachments, att] }));
+  },
+
+  removePendingAttachment: (id) =>
+    set((s) => ({
+      pendingAttachments: s.pendingAttachments.filter((a) => a.id !== id),
+    })),
+
+  clearPendingAttachments: () => set({ pendingAttachments: [] }),
+
+  shouldOpenPcPanelNow: () => {
+    const { settings, companionStatus } = get();
+    const companionActive = companionStatus.running && companionStatus.connectedClients > 0;
+    if (!companionActive) return true;
+    return settings.companionPcBehavior !== 'companion_only';
+  },
+
+  handleCaptureCompleted: async (evt) => {
+    // Ensure chat view is visible if user triggered capture before completing onboarding
+    if (!get().settings.onboardingCompleted) {
+      await get().updateSettings({ onboardingCompleted: true });
+    }
+    // Close settings/history overlays so the user immediately sees the captured screenshot & response
+    set({ settingsOpen: false, historyOpen: false });
+
+    const att: AttachmentRecord = {
+      id: crypto.randomUUID(),
+      mimeType: evt.screenshot.mimeType,
+      dataBase64: evt.screenshot.dataBase64,
+      width: evt.screenshot.width,
+      height: evt.screenshot.height,
+    };
+
+    if (evt.customMode || !evt.prompt) {
+      set((s) => ({
+        pendingAttachments: [...s.pendingAttachments, att],
+        focusInputTrigger: s.focusInputTrigger + 1,
+      }));
+      return;
+    }
+
+    await get().sendMessage(evt.prompt, {
+      attachments: [att],
+      useSmartRouting: get().settings.smartTopicRouting,
+    });
+  },
+
+  sendMessage: async (prompt, opts) => {
+    const trimmed = prompt.trim();
+    const attachments = opts?.attachments ?? get().pendingAttachments;
+    if (!trimmed && attachments.length === 0) return;
+
+    // Cancel any previous in-flight stream
+    get().stopStreaming();
+
+    const { settings } = get();
+    const provider = createAIProvider(settings.activeProvider, settings);
+    const model = settings.activeModel;
+
+    const displayContent = trimmed || (settings.language === 'en' ? 'Explain the attached image.' : 'הסבר את התמונה המצורפת.');
+    const initialActiveId = opts?.targetConversationId ?? get().activeConversationId;
+    const baseMessages =
+      initialActiveId && initialActiveId === get().activeConversationId ? get().messages : [];
+
+    // 0ms Optimistic UI update: show captured screenshot + prompt + thinking dots IMMEDIATELY
+    // before any DB or topic-routing calls so the chat feels 100% instant!
+    const tempUserId = `opt-u-${Date.now()}`;
+    const tempAssistantId = `opt-a-${Date.now()}`;
+    const nowTs = Date.now();
+    const optimisticUser: MessageRecord = {
+      id: tempUserId,
+      conversationId: initialActiveId ?? 'pending',
+      role: 'user',
+      content: displayContent,
+      attachments,
+      createdAt: nowTs,
+    };
+    const optimisticAssistant: MessageRecord = {
+      id: tempAssistantId,
+      conversationId: initialActiveId ?? 'pending',
+      role: 'assistant',
+      content: '',
+      modelUsed: model,
+      providerUsed: settings.activeProvider,
+      attachments: [],
+      createdAt: nowTs + 1,
+    };
+
+    set({
+      streamError: null,
+      fallbackNotice: null,
+      pendingAttachments: opts?.attachments ? get().pendingAttachments : [],
+      messages: [...baseMessages, optimisticUser, optimisticAssistant],
+      isStreaming: true,
+      streamingMessageId: tempAssistantId,
+    });
+
+    // 1. Resolve target conversation IMMEDIATELY (0ms pre-routing delay! Topic routing runs AFTER completion!)
+    let conversationId = initialActiveId;
+    let historyMessages: MessageRecord[] = [];
+
+    if (!conversationId) {
+      const fallbackTitle = (trimmed || (settings.language === 'en' ? 'New Study Chat' : 'שיחת למידה')).slice(0, 42);
+      const created = await tauriApi.dbCreateConversation(
+        fallbackTitle,
+        settings.language === 'en' ? 'General' : 'כללי',
+        ''
+      );
+      conversationId = created.id;
+      historyMessages = [];
+    } else {
+      historyMessages =
+        conversationId === get().activeConversationId
+          ? baseMessages
+          : await tauriApi.dbGetMessages(conversationId);
+    }
+
+    // 2. Persist user message
+    const userMsg = await tauriApi.dbAddMessage({
+      conversationId,
+      role: 'user',
+      content: displayContent,
+      attachments,
+    });
+
+    // 3. Create placeholder assistant message in DB & UI
+    const assistantMsg = await tauriApi.dbAddMessage({
+      conversationId,
+      role: 'assistant',
+      content: '',
+      modelUsed: model,
+      providerUsed: settings.activeProvider,
+    });
+
+    const updatedMessages = [...historyMessages, userMsg, assistantMsg];
+    const conversations = await tauriApi.dbListConversations(100);
+    const abortController = new AbortController();
+
+    set({
+      conversations,
+      activeConversationId: conversationId,
+      messages: updatedMessages,
+      isStreaming: true,
+      streamingMessageId: assistantMsg.id,
+      routingNotice: null,
+      abortController,
+    });
+
+    // Notify Companion clients that streaming started
+    await tauriApi
+      .companionBroadcast({
+        type: 'stream_start',
+        conversation_id: conversationId,
+        message_id: assistantMsg.id,
+      })
+      .catch(() => {});
+
+    // 4. Stream AI response
+    let accumulated = '';
+    let lastBroadcastAt = 0;
+    let pendingDelta = '';
+
+    const flushCompanionDelta = () => {
+      if (!pendingDelta) return;
+      const chunk = pendingDelta;
+      pendingDelta = '';
+      lastBroadcastAt = performance.now();
+      tauriApi
+        .companionBroadcast({
+          type: 'stream_delta',
+          conversation_id: conversationId!,
+          message_id: assistantMsg.id,
+          delta: chunk,
+        })
+        .catch(() => {});
+    };
+
+    try {
+      const contextWindow = [...historyMessages.slice(-12), userMsg].map((m) => ({
+        role: m.role,
+        content: m.content,
+        attachments: m.attachments,
+      }));
+
+      const result = await streamWithPriorityFallback(
+        settings.activeProvider,
+        settings,
+        {
+          model,
+          systemPrompt: settings.systemPrompt,
+          messages: contextWindow,
+          signal: abortController.signal,
+          onModelFallback: (fromModel, toModel) => {
+            set({
+              fallbackNotice:
+                settings.language === 'he'
+                  ? `עומס ב-${fromModel} — עבר אוטומטית ל-${toModel}`
+                  : `${fromModel} busy — switched automatically to ${toModel}`,
+            });
+          },
+          onToken: (delta) => {
+            accumulated += delta;
+            pendingDelta += delta;
+
+            set((s) => ({
+              messages: s.messages.map((m) =>
+                m.id === assistantMsg.id ? { ...m, content: accumulated } : m
+              ),
+            }));
+
+            // Batch Companion WebSocket broadcasts every ~40ms for smooth, ultra-light LAN sync
+            if (performance.now() - lastBroadcastAt >= 40) {
+              flushCompanionDelta();
+            }
+          },
+        },
+        get().dynamicModels
+      );
+
+      flushCompanionDelta();
+      await tauriApi.dbUpdateMessageContent(assistantMsg.id, result.text);
+      await tauriApi
+        .companionBroadcast({
+          type: 'stream_end',
+          conversation_id: conversationId,
+          message_id: assistantMsg.id,
+          content: result.text,
+          error: null,
+        })
+        .catch(() => {});
+
+      set((s) => ({
+        isStreaming: false,
+        streamingMessageId: null,
+        abortController: null,
+        messages: s.messages.map((m) =>
+          m.id === assistantMsg.id
+            ? { ...m, content: result.text, modelUsed: result.modelUsed }
+            : m
+        ),
+      }));
+
+      // 5. Post-Completion Smart Topic Routing (runs AFTER the answer finishes -> 0ms capture delay & far higher accuracy!)
+      const shouldClassifyPost =
+        !opts?.targetConversationId &&
+        settings.smartTopicRouting &&
+        result.text.trim().length > 12 &&
+        (historyMessages.length === 0 || Boolean(opts?.useSmartRouting) || attachments.length > 0);
+
+      if (shouldClassifyPost) {
+        const originConvId = conversationId;
+        const currentConvMeta =
+          get().conversations.find((c) => c.id === originConvId) ?? null;
+
+        void classifyCompletedExchange({
+          provider,
+          model: result.modelUsed || model,
+          userPrompt: displayContent,
+          assistantAnswer: result.text,
+          currentConversation: currentConvMeta,
+          previousMessages: historyMessages,
+          language: settings.language,
+        })
+          .then(async (decision) => {
+            if (historyMessages.length === 0) {
+              // First turn in a brand-new chat: label it with its detected academic subject & title
+              await tauriApi.dbUpdateConversation(originConvId, {
+                title: decision.title,
+                topic: decision.topic,
+                summary: decision.summary,
+              });
+              const refreshed = await tauriApi.dbListConversations(100);
+              set({ conversations: refreshed });
+              await tauriApi
+                .companionBroadcast({ type: 'conversations_updated' })
+                .catch(() => {});
+            } else if (decision.action === 'create') {
+              // Different subject detected! Move this completed Q&A cleanly into a new titled chat
+              // while keeping the previous chat safely archived in History!
+              const newConv = await tauriApi.dbMoveMessagesToNewChat(
+                [userMsg.id, assistantMsg.id],
+                decision.title,
+                decision.topic
+              );
+              if (decision.summary) {
+                await tauriApi
+                  .dbUpdateConversation(newConv.id, { summary: decision.summary })
+                  .catch(() => {});
+              }
+              const [refreshed, newMsgs] = await Promise.all([
+                tauriApi.dbListConversations(100),
+                tauriApi.dbGetMessages(newConv.id),
+              ]);
+              if (get().activeConversationId === originConvId) {
+                set({
+                  conversations: refreshed,
+                  activeConversationId: newConv.id,
+                  messages: newMsgs,
+                  routingNotice: {
+                    conversationId: newConv.id,
+                    title: newConv.title,
+                    topic: newConv.topic,
+                    action: 'create',
+                    messageIds: [userMsg.id, assistantMsg.id],
+                  },
+                });
+              } else {
+                set({ conversations: refreshed });
+              }
+              await tauriApi
+                .companionBroadcast({ type: 'conversations_updated' })
+                .catch(() => {});
+            } else if (decision.shouldUpdateExistingMeta) {
+              await tauriApi.dbUpdateConversation(originConvId, {
+                title: decision.title,
+                topic: decision.topic,
+                summary: decision.summary,
+              });
+              const refreshed = await tauriApi.dbListConversations(100);
+              set({ conversations: refreshed });
+              await tauriApi
+                .companionBroadcast({ type: 'conversations_updated' })
+                .catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
+    } catch (err) {
+      flushCompanionDelta();
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      const errMsg = isAbort
+        ? null
+        : err instanceof Error
+          ? err.message
+          : 'אירעה שגיאה בלתי צפויה בעת קבלת תשובה.';
+
+      const finalText = accumulated || (errMsg ? `⚠️ ${errMsg}` : '*(נעצר על ידי המשתמש)*');
+      await tauriApi.dbUpdateMessageContent(assistantMsg.id, finalText).catch(() => {});
+      await tauriApi
+        .companionBroadcast({
+          type: 'stream_end',
+          conversation_id: conversationId,
+          message_id: assistantMsg.id,
+          content: finalText,
+          error: errMsg,
+        })
+        .catch(() => {});
+
+      set((s) => ({
+        isStreaming: false,
+        streamingMessageId: null,
+        abortController: null,
+        streamError: errMsg,
+        messages: s.messages.map((m) =>
+          m.id === assistantMsg.id ? { ...m, content: finalText } : m
+        ),
+      }));
+    }
+  },
+
+  regenerateResponse: async (assistantMessageId) => {
+    const state = get();
+    const convId = state.activeConversationId;
+    if (!convId) return;
+
+    const idx = state.messages.findIndex((m) => m.id === assistantMessageId);
+    if (idx <= 0) return;
+
+    // Cancel any running stream first
+    state.stopStreaming();
+
+    const { settings } = get();
+    const model = settings.activeModel;
+    const contextMessages = state.messages.slice(0, idx).slice(-13);
+    const abortController = new AbortController();
+
+    set((s) => ({
+      streamError: null,
+      fallbackNotice: null,
+      isStreaming: true,
+      streamingMessageId: assistantMessageId,
+      abortController,
+      messages: s.messages.map((m) =>
+        m.id === assistantMessageId
+          ? { ...m, content: '', modelUsed: model, providerUsed: settings.activeProvider }
+          : m
+      ),
+    }));
+
+    await tauriApi.dbUpdateMessageContent(assistantMessageId, '').catch(() => {});
+    await tauriApi
+      .companionBroadcast({
+        type: 'stream_start',
+        conversation_id: convId,
+        message_id: assistantMessageId,
+      })
+      .catch(() => {});
+
+    let accumulated = '';
+    let lastBroadcastAt = 0;
+    let pendingDelta = '';
+
+    const flushCompanionDelta = () => {
+      if (!pendingDelta) return;
+      const chunk = pendingDelta;
+      pendingDelta = '';
+      lastBroadcastAt = performance.now();
+      tauriApi
+        .companionBroadcast({
+          type: 'stream_delta',
+          conversation_id: convId,
+          message_id: assistantMessageId,
+          delta: chunk,
+        })
+        .catch(() => {});
+    };
+
+    try {
+      const result = await streamWithPriorityFallback(
+        settings.activeProvider,
+        settings,
+        {
+          model,
+          systemPrompt: settings.systemPrompt,
+          messages: contextMessages.map((m) => ({
+            role: m.role,
+            content: m.content,
+            attachments: m.attachments,
+          })),
+          signal: abortController.signal,
+          onModelFallback: (fromModel, toModel) => {
+            set({
+              fallbackNotice:
+                settings.language === 'he'
+                  ? `עומס ב-${fromModel} — עבר אוטומטית ל-${toModel}`
+                  : `${fromModel} busy — switched automatically to ${toModel}`,
+            });
+          },
+          onToken: (delta) => {
+            accumulated += delta;
+            pendingDelta += delta;
+            set((s) => ({
+              messages: s.messages.map((m) =>
+                m.id === assistantMessageId ? { ...m, content: accumulated } : m
+              ),
+            }));
+            if (performance.now() - lastBroadcastAt >= 40) {
+              flushCompanionDelta();
+            }
+          },
+        },
+        get().dynamicModels
+      );
+
+      flushCompanionDelta();
+      await tauriApi.dbUpdateMessageContent(assistantMessageId, result.text);
+      await tauriApi
+        .companionBroadcast({
+          type: 'stream_end',
+          conversation_id: convId,
+          message_id: assistantMessageId,
+          content: result.text,
+          error: null,
+        })
+        .catch(() => {});
+
+      set((s) => ({
+        isStreaming: false,
+        streamingMessageId: null,
+        abortController: null,
+        messages: s.messages.map((m) =>
+          m.id === assistantMessageId
+            ? { ...m, content: result.text, modelUsed: result.modelUsed }
+            : m
+        ),
+      }));
+    } catch (err) {
+      flushCompanionDelta();
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      const errMsg = isAbort
+        ? null
+        : err instanceof Error
+          ? err.message
+          : settings.language === 'he'
+            ? 'אירעה שגיאה בעת יצירת תשובה מחדש.'
+            : 'An error occurred while regenerating response.';
+
+      const finalText =
+        accumulated ||
+        (errMsg ? `⚠️ ${errMsg}` : settings.language === 'he' ? '*(נעצר)*' : '*(Stopped)*');
+      await tauriApi.dbUpdateMessageContent(assistantMessageId, finalText).catch(() => {});
+      await tauriApi
+        .companionBroadcast({
+          type: 'stream_end',
+          conversation_id: convId,
+          message_id: assistantMessageId,
+          content: finalText,
+          error: errMsg,
+        })
+        .catch(() => {});
+
+      set((s) => ({
+        isStreaming: false,
+        streamingMessageId: null,
+        abortController: null,
+        streamError: errMsg,
+        messages: s.messages.map((m) =>
+          m.id === assistantMessageId ? { ...m, content: finalText } : m
+        ),
+      }));
+    }
+  },
+
+  stopStreaming: () => {
+    const ac = get().abortController;
+    if (ac) {
+      ac.abort();
+      set({ abortController: null, isStreaming: false, streamingMessageId: null });
+    }
+  },
+}));
