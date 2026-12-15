@@ -42,6 +42,13 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      - name: Build Pen helpers (SunSyncCapture + SunSyncOpen)
+        shell: pwsh
+        run: |
+          cargo build --manifest-path src-tauri/capture-trigger/Cargo.toml --release
+          Copy-Item -Force src-tauri/capture-trigger/target/release/SunSyncCapture.exe src-tauri/SunSyncCapture.exe
+          Copy-Item -Force src-tauri/capture-trigger/target/release/SunSyncOpen.exe src-tauri/SunSyncOpen.exe
+
       - name: Run Rust unit & security tests
         run: cargo test --lib --manifest-path src-tauri/Cargo.toml
 

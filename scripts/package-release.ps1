@@ -26,11 +26,13 @@ Write-Host "[1/5] Building Companion PWA and Desktop Frontend (v$AppVersion)..."
 npm.cmd run build:all
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "[2/5] Building Pen Capture Trigger + Tauri Release Binary + MSI + NSIS Installers..." -ForegroundColor Cyan
+Write-Host "[2/5] Building Pen Helpers (SunSyncCapture + SunSyncOpen) + Tauri Release Binary + MSI + NSIS Installers..." -ForegroundColor Cyan
 cargo build --manifest-path (Join-Path $Root "src-tauri\capture-trigger\Cargo.toml") --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $HelperSrc = Join-Path $Root "src-tauri\capture-trigger\target\release\SunSyncCapture.exe"
+$OpenHelperSrc = Join-Path $Root "src-tauri\capture-trigger\target\release\SunSyncOpen.exe"
 Copy-Item -Force $HelperSrc (Join-Path $Root "src-tauri\SunSyncCapture.exe")
+Copy-Item -Force $OpenHelperSrc (Join-Path $Root "src-tauri\SunSyncOpen.exe")
 
 npx.cmd tauri build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -61,6 +63,7 @@ try {
     $ExeSrc = Join-Path $Root "src-tauri\target\release\study-lens-ai.exe"
     Copy-Item $ExeSrc (Join-Path $PortableDir "SunSync.exe")
     Copy-Item $HelperSrc (Join-Path $PortableDir "SunSyncCapture.exe")
+    Copy-Item $OpenHelperSrc (Join-Path $PortableDir "SunSyncOpen.exe")
     Set-Content -Path (Join-Path $PortableDir "portable.flag") -Value "Portable mode enabled: SQLite DB & settings stored in ./data/"
     Copy-Item -Recurse (Join-Path $Root "src-tauri\companion-dist") (Join-Path $PortableDir "companion-dist")
 

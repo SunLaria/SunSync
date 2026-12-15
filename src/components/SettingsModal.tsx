@@ -122,8 +122,10 @@ export const SettingsModal: React.FC = () => {
     ok: boolean;
     msg: string;
     helperPath?: string;
+    openHelperPath?: string;
   } | null>(null);
   const [copiedPenPath, setCopiedPenPath] = useState(false);
+  const [copiedOpenPenPath, setCopiedOpenPenPath] = useState(false);
   const [copiedHotkey, setCopiedHotkey] = useState(false);
 
   // Also detect if user ever interacts with a stylus live
@@ -482,9 +484,10 @@ export const SettingsModal: React.FC = () => {
       setPenSetupFeedback({
         ok: true,
         helperPath: res.helperPath,
+        openHelperPath: res.openHelperPath ?? undefined,
         msg: isHe
-          ? 'פעולת "SunSync Capture" מוכנה והנתיב הועתק! בחלון שנפתח בחר "פתח תוכנית" → הדבק (Ctrl+V) את SunSyncCapture.exe.'
-          : '"SunSync Capture" is ready & path copied! In Windows Settings choose "Launch a classic app" → paste (Ctrl+V) SunSyncCapture.exe.',
+          ? 'שתי הפעולות מוכנות ("SunSync Capture" ללכידת מסך ו-"SunSync Chat" לפתיחת הצ׳אט)! נתיב הלכידה הועתק — בחר "פתח תוכנית" והדבק (Ctrl+V).'
+          : 'Both pen actions are ready ("SunSync Capture" & "SunSync Chat")! Capture path copied — choose "Launch a classic app" and paste (Ctrl+V).',
       });
     } catch (e) {
       setPenSetupFeedback({
@@ -502,6 +505,15 @@ export const SettingsModal: React.FC = () => {
     void copyTextToClipboard(p).then(() => {
       setCopiedPenPath(true);
       setTimeout(() => setCopiedPenPath(false), 1800);
+    });
+  };
+
+  const handleCopyOpenPenPath = () => {
+    const p = penSetupFeedback?.openHelperPath || penInfo?.openHelperPath || '';
+    if (!p) return;
+    void copyTextToClipboard(p).then(() => {
+      setCopiedOpenPenPath(true);
+      setTimeout(() => setCopiedOpenPenPath(false), 1800);
     });
   };
 
@@ -1316,6 +1328,43 @@ export const SettingsModal: React.FC = () => {
                   </button>
                 ))}
               </div>
+
+              {/* Open / Toggle Chat Global Hotkey */}
+              <div className="mt-2.5 space-y-2 border-t border-black/10 pt-2.5 dark:border-white/[0.08]">
+                <label className="font-semibold text-ink">
+                  {isHe ? 'קיצור מקלדת לפתיחה / הסתרה של הצ׳אט' : 'Open / Toggle Chat Shortcut'}
+                </label>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={settings.toggleHotkey}
+                  onChange={(e) => updateSettings({ toggleHotkey: e.target.value })}
+                  className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 font-mono text-xs text-ink dark:border-white/10"
+                />
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {(
+                    [
+                      { label: 'Ctrl + Alt + S', value: 'CommandOrControl+Alt+S' },
+                      { label: 'Ctrl + Alt + `', value: 'CommandOrControl+Alt+Backquote' },
+                      { label: 'Alt + `', value: 'Alt+Backquote' },
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      dir="ltr"
+                      onClick={() => updateSettings({ toggleHotkey: preset.value })}
+                      className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] transition ${
+                        settings.toggleHotkey === preset.value
+                          ? 'border-accent bg-accent-soft text-accent'
+                          : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
               {penDetected && (
                 <button
                   type="button"
@@ -1561,8 +1610,8 @@ export const SettingsModal: React.FC = () => {
                       </span>
                       <span>
                         {isHe
-                          ? 'בחר "פתח תוכנית" (לא "פתח אפליקציה") ← לחץ עיון והדבק (Ctrl+V) את הנתיב של SunSyncCapture.exe שהועתק.'
-                          : 'Choose "Launch a classic app" (not Store app) → Browse and paste (Ctrl+V) the copied SunSyncCapture.exe path.'}
+                          ? 'בחר "פתח תוכנית" ← הדבק (Ctrl+V) את SunSyncCapture.exe ללכידת מסך, או את SunSyncOpen.exe לפתיחה/הסתרה של הצ׳אט.'
+                          : 'Choose "Launch a classic app" → paste SunSyncCapture.exe for capture, or SunSyncOpen.exe to open/toggle the Chat window.'}
                       </span>
                     </li>
                     <li className="flex items-start gap-2">
@@ -1595,8 +1644,30 @@ export const SettingsModal: React.FC = () => {
                               ? 'הנתיב הועתק!'
                               : 'Path copied!'
                             : isHe
-                              ? 'העתק נתיב SunSyncCapture.exe'
-                              : 'Copy SunSyncCapture.exe path'}
+                              ? 'העתק נתיב לכידה (SunSyncCapture.exe)'
+                              : 'Copy Capture path (SunSyncCapture.exe)'}
+                        </span>
+                      </button>
+                    )}
+                    {(penSetupFeedback?.openHelperPath || penInfo?.openHelperPath) && (
+                      <button
+                        type="button"
+                        onClick={handleCopyOpenPenPath}
+                        className="inline-flex items-center gap-1 rounded-lg border border-black/10 bg-surface-elevated px-2.5 py-1 text-[10px] font-medium text-ink transition hover:border-accent/50 dark:border-white/10"
+                      >
+                        {copiedOpenPenPath ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3 text-indigo-400" />
+                        )}
+                        <span>
+                          {copiedOpenPenPath
+                            ? isHe
+                              ? 'הנתיב הועתק!'
+                              : 'Path copied!'
+                            : isHe
+                              ? 'העתק נתיב פתיחת צ׳אט (SunSyncOpen.exe)'
+                              : 'Copy Open Chat path (SunSyncOpen.exe)'}
                         </span>
                       </button>
                     )}

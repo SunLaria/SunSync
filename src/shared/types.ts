@@ -155,11 +155,13 @@ export interface PenHardwareInfo {
   isExternal: boolean;
   deviceNames: string[];
   captureHelperPath?: string | null;
+  openHelperPath?: string | null;
   startMenuShortcutPath?: string | null;
 }
 
 export interface PenSetupResult {
   helperPath: string;
+  openHelperPath?: string | null;
   shortcutPath: string;
   openedWindowsSettings: boolean;
 }
@@ -178,6 +180,7 @@ export interface AppSettings {
   ollamaBaseUrl: string;
   lmStudioBaseUrl: string;
   hotkey: string;
+  toggleHotkey: string;
   autoHideEnabled: boolean;
   autoHideSeconds: number;
   excludeFromCapture: boolean;
@@ -286,6 +289,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   ollamaBaseUrl: 'http://127.0.0.1:11434',
   lmStudioBaseUrl: 'http://127.0.0.1:1234',
   hotkey: 'CommandOrControl+Shift+Backquote',
+  toggleHotkey: 'CommandOrControl+Alt+S',
   autoHideEnabled: true,
   autoHideSeconds: 12,
   excludeFromCapture: false,

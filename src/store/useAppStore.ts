@@ -437,8 +437,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
     // Persist key individual settings read directly by Rust startup
     if (patch.hotkey !== undefined && patch.hotkey !== prev.hotkey) {
-      await tauriApi.dbSetSetting('hotkey', next.hotkey);
       await tauriApi.registerCaptureHotkey(next.hotkey).catch((e) => console.error(e));
+      await tauriApi.dbSetSetting('hotkey', next.hotkey);
+    }
+    if (patch.toggleHotkey !== undefined && patch.toggleHotkey !== prev.toggleHotkey) {
+      await tauriApi.registerToggleHotkey(next.toggleHotkey).catch((e) => console.error(e));
+      await tauriApi.dbSetSetting('toggle_hotkey', next.toggleHotkey);
     }
     if (patch.excludeFromCapture !== undefined) {
       await tauriApi.setExcludeFromCapture(next.excludeFromCapture).catch(() => {});

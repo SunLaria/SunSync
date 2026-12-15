@@ -16,6 +16,7 @@ pub struct PenHardwareInfo {
     pub is_external: bool,
     pub device_names: Vec<String>,
     pub capture_helper_path: Option<String>,
+    pub open_helper_path: Option<String>,
     pub start_menu_shortcut_path: Option<String>,
 }
 
@@ -23,15 +24,16 @@ pub struct PenHardwareInfo {
 #[serde(rename_all = "camelCase")]
 pub struct PenSetupResult {
     pub helper_path: String,
+    pub open_helper_path: Option<String>,
     pub shortcut_path: String,
     pub opened_windows_settings: bool,
 }
 
-pub fn resolve_capture_helper_path(app: &AppHandle) -> Option<PathBuf> {
+fn resolve_named_helper_path(app: &AppHandle, exe_name: &str) -> Option<PathBuf> {
     // 1. Next to running executable (Portable & Windows install)
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let sibling = dir.join("SunSyncCapture.exe");
+            let sibling = dir.join(exe_name);
             if sibling.exists() {
                 return Some(sibling);
             }
@@ -39,12 +41,20 @@ pub fn resolve_capture_helper_path(app: &AppHandle) -> Option<PathBuf> {
     }
     // 2. Inside Tauri bundled resource dir
     if let Ok(res_dir) = app.path().resource_dir() {
-        let bundled = res_dir.join("SunSyncCapture.exe");
+        let bundled = res_dir.join(exe_name);
         if bundled.exists() {
             return Some(bundled);
         }
     }
     None
+}
+
+pub fn resolve_capture_helper_path(app: &AppHandle) -> Option<PathBuf> {
+    resolve_named_helper_path(app, "SunSyncCapture.exe")
+}
+
+pub fn resolve_open_helper_path(app: &AppHandle) -> Option<PathBuf> {
+    resolve_named_helper_path(app, "SunSyncOpen.exe")
 }
 
 fn start_menu_shortcut_path() -> Option<PathBuf> {
@@ -56,6 +66,18 @@ fn start_menu_shortcut_path() -> Option<PathBuf> {
             .join("Start Menu")
             .join("Programs")
             .join("SunSync Capture.lnk"),
+    )
+}
+
+fn start_menu_open_shortcut_path() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(
+        PathBuf::from(appdata)
+            .join("Microsoft")
+            .join("Windows")
+            .join("Start Menu")
+            .join("Programs")
+            .join("SunSync Chat.lnk"),
     )
 }
 
@@ -111,6 +133,8 @@ pub fn detect_pen_hardware(app: &AppHandle) -> PenHardwareInfo {
     let detected = is_integrated || is_external || !device_names.is_empty();
     let capture_helper_path =
         resolve_capture_helper_path(app).map(|p| p.to_string_lossy().to_string());
+    let open_helper_path =
+        resolve_open_helper_path(app).map(|p| p.to_string_lossy().to_string());
     let shortcut = start_menu_shortcut_path()
         .filter(|p| p.exists())
         .map(|p| p.to_string_lossy().to_string());
@@ -121,6 +145,7 @@ pub fn detect_pen_hardware(app: &AppHandle) -> PenHardwareInfo {
         is_external,
         device_names,
         capture_helper_path,
+        open_helper_path,
         start_menu_shortcut_path: shortcut,
     }
 }
@@ -133,6 +158,8 @@ pub fn detect_pen_hardware(app: &AppHandle) -> PenHardwareInfo {
         is_external: false,
         device_names: vec![],
         capture_helper_path: resolve_capture_helper_path(app)
+            .map(|p| p.to_string_lossy().to_string()),
+        open_helper_path: resolve_open_helper_path(app)
             .map(|p| p.to_string_lossy().to_string()),
         start_menu_shortcut_path: None,
     }
@@ -167,10 +194,15 @@ pub fn setup_windows_pen_capture_action(
     let main_exe = std::env::current_exe()
         .map_err(|e| format!("Could not resolve current executable: {e}"))?;
     let helper_path = resolve_capture_helper_path(app);
+    let open_helper_path = resolve_open_helper_path(app);
 
     let (target_exe, arguments) = match &helper_path {
         Some(h) => (h.clone(), String::new()),
         None => (main_exe.clone(), "--capture".to_string()),
+    };
+    let (open_target_exe, open_arguments) = match &open_helper_path {
+        Some(h) => (h.clone(), String::new()),
+        None => (main_exe.clone(), "--toggle".to_string()),
     };
 
     let working_dir = strip_verbatim_prefix(
@@ -179,11 +211,15 @@ pub fn setup_windows_pen_capture_action(
             .unwrap_or_else(|| std::path::Path::new(".")),
     );
     let target_str = strip_verbatim_prefix(&target_exe);
+    let open_target_str = strip_verbatim_prefix(&open_target_exe);
     let icon_str = strip_verbatim_prefix(&main_exe);
 
     let shortcut_buf = start_menu_shortcut_path()
         .ok_or_else(|| "Could not locate Windows Start Menu Programs directory".to_string())?;
     let shortcut_str = strip_verbatim_prefix(&shortcut_buf);
+    let open_shortcut_str = start_menu_open_shortcut_path()
+        .map(|p| strip_verbatim_prefix(&p))
+        .unwrap_or_default();
 
     // Pass all paths via environment variables (immune to PowerShell quote/Unicode escaping bugs)
     let ps_script = r#"$ws = New-Object -ComObject WScript.Shell;
@@ -197,7 +233,20 @@ $lnk.Save();
 $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\SunSyncCapture.exe';
 if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null };
 Set-ItemProperty -Path $regPath -Name '(Default)' -Value $env:SUNSYNC_TARGET;
-Set-ItemProperty -Path $regPath -Name 'Path' -Value $env:SUNSYNC_WORKDIR;"#;
+Set-ItemProperty -Path $regPath -Name 'Path' -Value $env:SUNSYNC_WORKDIR;
+if ($env:SUNSYNC_OPEN_SHORTCUT) {
+  $lnk2 = $ws.CreateShortcut($env:SUNSYNC_OPEN_SHORTCUT);
+  $lnk2.TargetPath = $env:SUNSYNC_OPEN_TARGET;
+  $lnk2.Arguments = $env:SUNSYNC_OPEN_ARGS;
+  $lnk2.WorkingDirectory = $env:SUNSYNC_WORKDIR;
+  $lnk2.IconLocation = "$($env:SUNSYNC_ICON),0";
+  $lnk2.Description = 'SunSync - Open / Toggle Floating AI Chat';
+  $lnk2.Save();
+  $regPath2 = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\SunSyncOpen.exe';
+  if (-not (Test-Path $regPath2)) { New-Item -Path $regPath2 -Force | Out-Null };
+  Set-ItemProperty -Path $regPath2 -Name '(Default)' -Value $env:SUNSYNC_OPEN_TARGET;
+  Set-ItemProperty -Path $regPath2 -Name 'Path' -Value $env:SUNSYNC_WORKDIR;
+}"#;
 
     let output = std::process::Command::new("powershell")
         .args([
@@ -211,6 +260,9 @@ Set-ItemProperty -Path $regPath -Name 'Path' -Value $env:SUNSYNC_WORKDIR;"#;
         .env("SUNSYNC_SHORTCUT", &shortcut_str)
         .env("SUNSYNC_TARGET", &target_str)
         .env("SUNSYNC_ARGS", &arguments)
+        .env("SUNSYNC_OPEN_SHORTCUT", &open_shortcut_str)
+        .env("SUNSYNC_OPEN_TARGET", &open_target_str)
+        .env("SUNSYNC_OPEN_ARGS", &open_arguments)
         .env("SUNSYNC_WORKDIR", &working_dir)
         .env("SUNSYNC_ICON", &icon_str)
         .creation_flags(CREATE_NO_WINDOW)
@@ -228,6 +280,7 @@ Set-ItemProperty -Path $regPath -Name 'Path' -Value $env:SUNSYNC_WORKDIR;"#;
 
     Ok(PenSetupResult {
         helper_path: target_str,
+        open_helper_path: Some(open_target_str),
         shortcut_path: shortcut_str,
         opened_windows_settings: open_settings,
     })

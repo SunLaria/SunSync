@@ -7,6 +7,10 @@ edition = "2021"
 name = "SunSyncCapture"
 path = "src/main.rs"
 
+[[bin]]
+name = "SunSyncOpen"
+path = "src/open_chat.rs"
+
 [profile.release]
 panic = "abort"
 codegen-units = 1

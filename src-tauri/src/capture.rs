@@ -227,12 +227,11 @@ pub fn build_overlay_preview(captured: &CapturedVirtualScreen) -> Result<Capture
     })
 }
 
-/// Crops a normalized region from the frozen virtual screen in memory and compresses it for AI vision.
-pub fn crop_and_compress(
+/// Crops a normalized region from the virtual screen in memory at full lossless resolution.
+pub fn crop_rgba(
     captured: &CapturedVirtualScreen,
     region: NormalizedRegion,
-    max_dimension: u32,
-) -> Result<ProcessedScreenshot, String> {
+) -> Result<RgbaImage, String> {
     let img_w = captured.image.width() as f64;
     let img_h = captured.image.height() as f64;
 
@@ -251,8 +250,190 @@ pub fn crop_and_compress(
         return Err("Selected region is too small".to_string());
     }
 
-    let cropped = imageops::crop_imm(&captured.image, x, y, w, h).to_image();
+    Ok(imageops::crop_imm(&captured.image, x, y, w, h).to_image())
+}
+
+/// Crops a normalized region from the frozen virtual screen in memory and compresses it for AI vision.
+pub fn crop_and_compress(
+    captured: &CapturedVirtualScreen,
+    region: NormalizedRegion,
+    max_dimension: u32,
+) -> Result<ProcessedScreenshot, String> {
+    let cropped = crop_rgba(captured, region)?;
     compress_in_memory(DynamicImage::ImageRgba8(cropped), max_dimension, 84)
+}
+
+/// Builds a standard Windows `CF_DIB` buffer (40-byte BITMAPINFOHEADER + bottom-up 32-bit BGRA pixels)
+/// for lossless pasting into OneNote, Word, WhatsApp, Discord, PowerPoint, Paint, and browsers.
+pub fn rgba_to_dib_bytes(img: &RgbaImage) -> Vec<u8> {
+    let (w, h) = img.dimensions();
+    let pixel_bytes = (w as usize) * (h as usize) * 4;
+    let mut dib = Vec::with_capacity(40 + pixel_bytes);
+
+    // BITMAPINFOHEADER (40 bytes, little-endian)
+    dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
+    dib.extend_from_slice(&(w as i32).to_le_bytes()); // biWidth
+    dib.extend_from_slice(&(h as i32).to_le_bytes()); // biHeight (positive = bottom-up)
+    dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+    dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount (32-bit BGRA)
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biCompression = BI_RGB
+    dib.extend_from_slice(&(pixel_bytes as u32).to_le_bytes()); // biSizeImage
+    dib.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+    dib.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    dib.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+
+    // Bottom-up BGRA scanlines
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = img.get_pixel(x, y).0;
+            dib.push(p[2]); // B
+            dib.push(p[1]); // G
+            dib.push(p[0]); // R
+            dib.push(p[3]); // A
+        }
+    }
+    dib
+}
+
+/// Copies a cropped lossless RGBA image directly into the Windows System Clipboard (`CF_DIB`).
+pub fn copy_rgba_to_windows_clipboard(img: &RgbaImage) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{GlobalFree, HANDLE};
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        };
+        use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+
+        const CF_DIB: u32 = 8;
+        let dib = rgba_to_dib_bytes(img);
+
+        unsafe {
+            let mut opened = false;
+            for _ in 0..6 {
+                if OpenClipboard(None).is_ok() {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            if !opened {
+                return Err("Could not open Windows clipboard (busy)".to_string());
+            }
+
+            let res = (|| -> Result<(), String> {
+                EmptyClipboard().map_err(|e| format!("EmptyClipboard failed: {e}"))?;
+                let hmem = GlobalAlloc(GMEM_MOVEABLE, dib.len())
+                    .map_err(|e| format!("GlobalAlloc failed: {e}"))?;
+                let ptr = GlobalLock(hmem);
+                if ptr.is_null() {
+                    let _ = GlobalFree(hmem);
+                    return Err("GlobalLock failed".to_string());
+                }
+                std::ptr::copy_nonoverlapping(dib.as_ptr(), ptr.cast::<u8>(), dib.len());
+                let _ = GlobalUnlock(hmem);
+
+                if let Err(e) = SetClipboardData(CF_DIB, HANDLE(hmem.0)) {
+                    let _ = GlobalFree(hmem);
+                    return Err(format!("SetClipboardData failed: {e}"));
+                }
+                Ok(())
+            })();
+
+            let _ = CloseClipboard();
+            res
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = img;
+        Err("Clipboard image copy is only supported on Windows".to_string())
+    }
+}
+
+/// Opens a native Windows "Save As" dialog and writes the cropped lossless image (PNG or JPEG).
+/// Returns `Ok(Some(saved_path))` on save, or `Ok(None)` if the user cancelled the dialog.
+pub fn save_rgba_with_dialog(img: &RgbaImage) -> Result<Option<String>, String> {
+    #[cfg(windows)]
+    {
+        use windows::core::{PCWSTR, PWSTR};
+        use windows::Win32::UI::Controls::Dialogs::{
+            GetSaveFileNameW, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+            OPENFILENAMEW,
+        };
+
+        let timestamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+        let default_name = format!("SunSync_{timestamp}.png");
+        let mut file_buf = vec![0u16; 1024];
+        for (i, ch) in default_name.encode_utf16().enumerate() {
+            if i + 1 < file_buf.len() {
+                file_buf[i] = ch;
+            }
+        }
+
+        let filter: Vec<u16> = "PNG Image (*.png)\0*.png\0JPEG Image (*.jpg)\0*.jpg\0\0"
+            .encode_utf16()
+            .collect();
+        let def_ext: Vec<u16> = "png\0".encode_utf16().collect();
+        let title: Vec<u16> = "Save SunSync Screenshot\0".encode_utf16().collect();
+
+        let initial_dir_wide: Option<Vec<u16>> = std::env::var_os("USERPROFILE").map(|home| {
+            let pics = std::path::PathBuf::from(&home).join("Pictures");
+            let chosen = if pics.exists() { pics } else { std::path::PathBuf::from(home) };
+            let mut v: Vec<u16> = chosen.to_string_lossy().encode_utf16().collect();
+            v.push(0);
+            v
+        });
+
+        let mut ofn = OPENFILENAMEW {
+            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+            lpstrFilter: PCWSTR(filter.as_ptr()),
+            nFilterIndex: 1,
+            lpstrFile: PWSTR(file_buf.as_mut_ptr()),
+            nMaxFile: file_buf.len() as u32,
+            lpstrInitialDir: initial_dir_wide
+                .as_ref()
+                .map(|v| PCWSTR(v.as_ptr()))
+                .unwrap_or(PCWSTR::null()),
+            lpstrTitle: PCWSTR(title.as_ptr()),
+            Flags: OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+            lpstrDefExt: PCWSTR(def_ext.as_ptr()),
+            ..Default::default()
+        };
+
+        let accepted = unsafe { GetSaveFileNameW(&mut ofn).as_bool() };
+        if !accepted {
+            return Ok(None);
+        }
+
+        let nul_pos = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+        let saved_path = String::from_utf16_lossy(&file_buf[..nul_pos]);
+        if saved_path.trim().is_empty() {
+            return Ok(None);
+        }
+
+        let lower = saved_path.to_ascii_lowercase();
+        if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+            let rgb = DynamicImage::ImageRgba8(img.clone()).to_rgb8();
+            let mut file = std::fs::File::create(&saved_path)
+                .map_err(|e| format!("Failed creating image file: {e}"))?;
+            let mut encoder = JpegEncoder::new_with_quality(&mut file, 92);
+            encoder
+                .encode_image(&rgb)
+                .map_err(|e| format!("Failed encoding JPEG file: {e}"))?;
+        } else {
+            img.save(&saved_path)
+                .map_err(|e| format!("Failed saving PNG file: {e}"))?;
+        }
+
+        Ok(Some(saved_path))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = img;
+        Err("Save dialog is only supported on Windows".to_string())
+    }
 }
 
 #[cfg(test)]
@@ -292,5 +473,21 @@ mod tests {
         assert_eq!(shot.width, 100);
         assert_eq!(shot.height, 50);
         assert!(!shot.data_base64.is_empty());
+    }
+
+    #[test]
+    fn rgba_to_dib_bytes_produces_valid_header_and_bottom_up_bgra() {
+        let mut img = RgbaImage::new(2, 2);
+        img.put_pixel(0, 0, image::Rgba([10, 20, 30, 255])); // top-left
+        img.put_pixel(0, 1, image::Rgba([100, 110, 120, 255])); // bottom-left
+
+        let dib = rgba_to_dib_bytes(&img);
+        assert_eq!(dib.len(), 40 + 2 * 2 * 4);
+        assert_eq!(u32::from_le_bytes(dib[0..4].try_into().unwrap()), 40);
+        assert_eq!(i32::from_le_bytes(dib[4..8].try_into().unwrap()), 2);
+        assert_eq!(i32::from_le_bytes(dib[8..12].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(dib[14..16].try_into().unwrap()), 32);
+        // Bottom-left pixel (row y=1) must appear first in BGRA order
+        assert_eq!(&dib[40..44], &[120, 110, 100, 255]);
     }
 }

@@ -59,7 +59,7 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "resources": ["companion-dist/**/*", "SunSyncCapture.exe"],
+    "resources": ["companion-dist/**/*", "SunSyncCapture.exe", "SunSyncOpen.exe"],
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper",

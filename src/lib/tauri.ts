@@ -82,6 +82,10 @@ export const tauriApi = {
     customMode: boolean;
     openPcPanel: boolean;
   }) => invoke<void>('complete_region_capture', params),
+  copyRegionToClipboard: (region: NormalizedRegion) =>
+    invoke<void>('copy_region_to_clipboard', { region }),
+  saveRegionToFile: (region: NormalizedRegion) =>
+    invoke<string | null>('save_region_to_file', { region }),
   cancelRegionCapture: () =>
     isTauriRuntime() ? invoke<void>('cancel_region_capture') : Promise.resolve(),
 
@@ -234,6 +238,8 @@ export const tauriApi = {
     isTauriRuntime() ? invoke<void>('set_autostart_enabled', { enabled }) : Promise.resolve(),
   registerCaptureHotkey: (shortcut: string) =>
     isTauriRuntime() ? invoke<void>('register_capture_hotkey', { shortcut }) : Promise.resolve(),
+  registerToggleHotkey: (shortcut: string) =>
+    isTauriRuntime() ? invoke<void>('register_toggle_hotkey', { shortcut }) : Promise.resolve(),
 
   // Windows Pen & Stylus
   detectPenHardware: (): Promise<PenHardwareInfo> =>
@@ -245,6 +251,7 @@ export const tauriApi = {
           isExternal: false,
           deviceNames: [],
           captureHelperPath: null,
+          openHelperPath: null,
           startMenuShortcutPath: null,
         }),
   setupWindowsPenCapture: (openSettings = true): Promise<PenSetupResult> =>

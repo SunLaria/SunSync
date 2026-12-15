@@ -490,6 +490,79 @@ pub async fn complete_region_capture(
     Ok(())
 }
 
+/// Helper to hide the capture overlay and return the cropped full-resolution RGBA image
+/// without opening the Chat panel or invoking any AI provider.
+async fn finalize_cropped_rgba(
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+    region: NormalizedRegion,
+) -> Result<image::RgbaImage, String> {
+    let _ = app.global_shortcut().unregister("Escape");
+
+    let (hide_tx, hide_rx) = tokio::sync::oneshot::channel::<()>();
+    let app_hide = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(overlay) = app_hide.get_webview_window("overlay") {
+            window_utils::hide_overlay_cleanly(&overlay);
+        }
+        let _ = hide_tx.send(());
+    });
+    let _ = hide_rx.await;
+
+    let frozen_capture = {
+        let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
+        guard.take()
+    };
+
+    let captured = match frozen_capture {
+        Some(buf) => buf,
+        None => {
+            tokio::time::sleep(Duration::from_millis(160)).await;
+            tokio::task::spawn_blocking(capture::capture_virtual_screen)
+                .await
+                .map_err(|e| format!("Live capture thread panicked: {e}"))??
+        }
+    };
+
+    tokio::task::spawn_blocking(move || capture::crop_rgba(&captured, region))
+        .await
+        .map_err(|e| format!("Crop thread error: {e}"))?
+}
+
+/// Crops the selected region at lossless native resolution and copies it directly
+/// to the Windows System Clipboard (`CF_DIB`) without opening the Chat panel.
+#[tauri::command]
+pub async fn copy_region_to_clipboard(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    region: NormalizedRegion,
+) -> Result<(), String> {
+    let cropped = finalize_cropped_rgba(&app, &state, region).await?;
+    tokio::task::spawn_blocking(move || capture::copy_rgba_to_windows_clipboard(&cropped))
+        .await
+        .map_err(|e| format!("Clipboard copy thread error: {e}"))??;
+    diagnostics::record("info", "capture", "copied region image to clipboard");
+    Ok(())
+}
+
+/// Crops the selected region at lossless native resolution and opens a native Windows
+/// "Save As" dialog to save it as PNG/JPEG without opening the Chat panel.
+#[tauri::command]
+pub async fn save_region_to_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    region: NormalizedRegion,
+) -> Result<Option<String>, String> {
+    let cropped = finalize_cropped_rgba(&app, &state, region).await?;
+    let saved = tokio::task::spawn_blocking(move || capture::save_rgba_with_dialog(&cropped))
+        .await
+        .map_err(|e| format!("Save image dialog thread error: {e}"))??;
+    if saved.is_some() {
+        diagnostics::record("info", "capture", "saved region image to disk");
+    }
+    Ok(saved)
+}
+
 #[tauri::command]
 pub fn cancel_region_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let _ = app.global_shortcut().unregister("Escape");
@@ -871,11 +944,14 @@ pub fn register_capture_hotkey(
         .ok()
         .flatten()
         .unwrap_or_default();
-    let _ = gs.unregister_all();
+    if !prev_shortcut.trim().is_empty() {
+        let _ = gs.unregister(prev_shortcut.trim());
+    }
     let shortcut_str = shortcut.trim().to_string();
     if shortcut_str.is_empty() {
         return Ok(());
     }
+    let _ = gs.unregister(shortcut_str.as_str());
     if let Err(e) = gs.on_shortcut(shortcut_str.as_str(), move |app_handle, _sc, event| {
         if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
             let _ = app_handle.emit("hotkey-capture-triggered", ());
@@ -890,6 +966,44 @@ pub fn register_capture_hotkey(
             });
         }
         return Err(format!("Failed to register global shortcut '{shortcut_str}': {e}"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn register_toggle_hotkey(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    shortcut: String,
+) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    let prev_shortcut = state
+        .db
+        .get_setting("toggle_hotkey")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "CommandOrControl+Alt+S".to_string());
+    if !prev_shortcut.trim().is_empty() {
+        let _ = gs.unregister(prev_shortcut.trim());
+    }
+    let shortcut_str = shortcut.trim().to_string();
+    if shortcut_str.is_empty() {
+        return Ok(());
+    }
+    let _ = gs.unregister(shortcut_str.as_str());
+    if let Err(e) = gs.on_shortcut(shortcut_str.as_str(), move |app_handle, _sc, event| {
+        if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+            let _ = toggle_main_panel(app_handle.clone());
+        }
+    }) {
+        if !prev_shortcut.trim().is_empty() && prev_shortcut != shortcut_str {
+            let _ = gs.on_shortcut(prev_shortcut.as_str(), move |app_handle, _sc, event| {
+                if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                    let _ = toggle_main_panel(app_handle.clone());
+                }
+            });
+        }
+        return Err(format!("Failed to register toggle shortcut '{shortcut_str}': {e}"));
     }
     Ok(())
 }

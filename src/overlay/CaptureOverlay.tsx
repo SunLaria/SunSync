@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Copy,
   FileText,
   Lightbulb,
   ListOrdered,
   MessageSquarePlus,
+  Save,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -59,6 +61,8 @@ export const CaptureOverlay: React.FC = () => {
   const [menuVisible, setMenuVisible] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  // Prevents double-dispatch while letting forgiving onPointerDown fire immediately on loose stylus/pen taps
+  const actionDispatchedRef = useRef(false);
 
   const loadRuntimePrefs = async () => {
     const [rawSettings, compStatus] = await Promise.all([
@@ -93,6 +97,7 @@ export const CaptureOverlay: React.FC = () => {
     const bind = async () => {
       const u1 = await tauriApi.listen<CaptureSessionPayload>('capture-session-ready', (payload) => {
         if (!active) return;
+        actionDispatchedRef.current = false;
         setSession(payload);
         setSelection(null);
         setMenuVisible(false);
@@ -191,6 +196,7 @@ export const CaptureOverlay: React.FC = () => {
       }
     }
 
+    actionDispatchedRef.current = false;
     setReleaseAnchor({
       x: e.clientX - rect.left,
       y: e.clientY - rect.top,
@@ -243,7 +249,7 @@ export const CaptureOverlay: React.FC = () => {
     }
     left = Math.max(clampMinX, Math.min(clampMaxX - MENU_WIDTH, left));
 
-    const estHeight = Math.min(440, 96 + quickActions.length * 48);
+    const estHeight = Math.min(490, 148 + quickActions.length * 48);
     let top = releaseAnchor.y - 24;
     if (top + estHeight > clampMaxY) {
       top = clampMaxY - estHeight;
@@ -253,18 +259,54 @@ export const CaptureOverlay: React.FC = () => {
     return { left, top };
   }, [quickActions.length, releaseAnchor, selection, session]);
 
-  const handleActionClick = async (action: QuickActionItem, explicitSelection?: Rect) => {
-    const activeSel = explicitSelection ?? selection;
-    if (!activeSel || !containerRef.current) return;
-    const vw = containerRef.current.clientWidth || 1;
-    const vh = containerRef.current.clientHeight || 1;
-
-    const normalizedRegion = {
+  const buildNormalizedRegion = (activeSel: Rect) => {
+    const vw = containerRef.current?.clientWidth || 1;
+    const vh = containerRef.current?.clientHeight || 1;
+    return {
       x: activeSel.x / vw,
       y: activeSel.y / vh,
       width: activeSel.w / vw,
       height: activeSel.h / vh,
     };
+  };
+
+  const triggerMenuPointerDown = (e: React.PointerEvent, actionFn: () => void) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (actionDispatchedRef.current) return;
+    actionDispatchedRef.current = true;
+    actionFn();
+  };
+
+  const handleCopyImage = async () => {
+    if (!selection || !containerRef.current) return;
+    const normalizedRegion = buildNormalizedRegion(selection);
+    setMenuVisible(false);
+    try {
+      await tauriApi.copyRegionToClipboard(normalizedRegion);
+    } catch (err) {
+      console.error('Copy region image failed:', err);
+      tauriApi.cancelRegionCapture().catch(() => {});
+    }
+  };
+
+  const handleSaveImage = async () => {
+    if (!selection || !containerRef.current) return;
+    const normalizedRegion = buildNormalizedRegion(selection);
+    setMenuVisible(false);
+    try {
+      await tauriApi.saveRegionToFile(normalizedRegion);
+    } catch (err) {
+      console.error('Save region image failed:', err);
+      tauriApi.cancelRegionCapture().catch(() => {});
+    }
+  };
+
+  const handleActionClick = async (action: QuickActionItem, explicitSelection?: Rect) => {
+    const activeSel = explicitSelection ?? selection;
+    if (!activeSel || !containerRef.current) return;
+    const normalizedRegion = buildNormalizedRegion(activeSel);
 
     const companionConnected = Boolean(
       companionStatus?.running && companionStatus.connectedClients > 0
@@ -379,35 +421,89 @@ export const CaptureOverlay: React.FC = () => {
         </div>
       )}
 
-      {/* Cursor-Anchored Floating Quick Action Menu (Pen/Touch Friendly) */}
+      {/* Cursor-Anchored Floating Quick Action Menu (Ultra-forgiving Pen/Touch/Mouse taps) */}
       {menuVisible && selection && (
         <div
           data-quick-menu="true"
           dir={t.dir}
-          style={{ left: menuPosition.left, top: menuPosition.top, width: MENU_WIDTH }}
+          style={{
+            left: menuPosition.left,
+            top: menuPosition.top,
+            width: MENU_WIDTH,
+            touchAction: 'none',
+          }}
           className="absolute z-30 overflow-hidden rounded-2xl border border-white/15 bg-[#121520]/95 p-2 text-slate-100 shadow-[0_24px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl animate-pop-in"
         >
           <div className="mb-1.5 flex items-center justify-between px-2 py-1">
             <span className="text-[11px] font-semibold text-indigo-300">{ov.menuTitle}</span>
             <button
               type="button"
-              onClick={handleCancel}
-              className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
+              onPointerDown={(e) => triggerMenuPointerDown(e, handleCancel)}
+              onClick={() => {
+                if (!actionDispatchedRef.current) {
+                  actionDispatchedRef.current = true;
+                  handleCancel();
+                }
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"
               title="Esc"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <div className="max-h-[340px] space-y-1 overflow-y-auto">
+          {/* First Row: Instant Copy Image & Save Image (no AI / no chat pop-up) */}
+          <div className="mb-2 grid grid-cols-2 gap-1.5 border-b border-white/10 pb-2">
+            <button
+              type="button"
+              style={{ touchAction: 'none' }}
+              onPointerDown={(e) => triggerMenuPointerDown(e, () => void handleCopyImage())}
+              onClick={() => {
+                if (!actionDispatchedRef.current) {
+                  actionDispatchedRef.current = true;
+                  void handleCopyImage();
+                }
+              }}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-emerald-400/25 bg-emerald-500/12 px-2.5 py-2 text-[12.5px] font-medium text-emerald-200 transition hover:bg-emerald-500/25 hover:text-white"
+            >
+              <Copy className="h-3.5 w-3.5 shrink-0" />
+              <span>{language === 'he' ? 'העתק' : 'Copy'}</span>
+            </button>
+            <button
+              type="button"
+              style={{ touchAction: 'none' }}
+              onPointerDown={(e) => triggerMenuPointerDown(e, () => void handleSaveImage())}
+              onClick={() => {
+                if (!actionDispatchedRef.current) {
+                  actionDispatchedRef.current = true;
+                  void handleSaveImage();
+                }
+              }}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-sky-400/25 bg-sky-500/12 px-2.5 py-2 text-[12.5px] font-medium text-sky-200 transition hover:bg-sky-500/25 hover:text-white"
+            >
+              <Save className="h-3.5 w-3.5 shrink-0" />
+              <span>{language === 'he' ? 'שמור' : 'Save'}</span>
+            </button>
+          </div>
+
+          <div className="max-h-[340px] space-y-1 overflow-y-auto" style={{ touchAction: 'none' }}>
             {quickActions.map((action) => {
               const Icon = getActionIcon(action.icon);
               return (
                 <button
                   key={action.id}
                   type="button"
-                  onClick={() => handleActionClick(action)}
-                  className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-start text-[13px] font-medium transition active:scale-[0.98] ${
+                  style={{ touchAction: 'none' }}
+                  onPointerDown={(e) =>
+                    triggerMenuPointerDown(e, () => void handleActionClick(action))
+                  }
+                  onClick={() => {
+                    if (!actionDispatchedRef.current) {
+                      actionDispatchedRef.current = true;
+                      void handleActionClick(action);
+                    }
+                  }}
+                  className={`flex min-h-[44px] w-full items-center gap-2.5 rounded-xl px-3 py-2 text-start text-[13px] font-medium transition ${
                     action.isCustom
                       ? 'border border-indigo-400/30 bg-indigo-500/15 text-indigo-200 hover:bg-indigo-500/25'
                       : 'bg-white/[0.04] text-slate-100 hover:bg-indigo-500 hover:text-white'

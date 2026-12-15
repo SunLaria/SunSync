@@ -51,11 +51,14 @@ fn resolve_companion_dist_dir(app: &tauri::App) -> PathBuf {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // Second launch detected — check if triggered by SunSyncCapture.exe (Pen button) or normal app launch
+            // Second launch detected — check if triggered by SunSyncCapture.exe, SunSyncOpen.exe (Pen), or normal app launch
             if args.iter().any(|a| a == "--capture") {
                 let _ = app.emit("hotkey-capture-triggered", ());
             } else if args.iter().any(|a| a == "--capture-full") {
                 let _ = app.emit("tray-capture-full", ());
+            } else if args.iter().any(|a| a == "--toggle") {
+                // SunSyncOpen.exe: toggle showing/hiding the floating Chat HUD without resetting active chat
+                let _ = commands::toggle_main_panel(app.clone());
             } else if args.iter().any(|a| a == "--minimized") {
                 // Ignore duplicate autostart/minimized launches
             } else {
@@ -240,6 +243,23 @@ pub fn run() {
                 );
             }
 
+            // Register global Open/Toggle Chat shortcut (default: Ctrl+Alt+S)
+            let saved_toggle_hotkey = database
+                .get_setting("toggle_hotkey")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "CommandOrControl+Alt+S".to_string());
+            if !saved_toggle_hotkey.trim().is_empty() && saved_toggle_hotkey != saved_hotkey {
+                let _ = app.global_shortcut().on_shortcut(
+                    saved_toggle_hotkey.as_str(),
+                    move |app_handle, _sc, event| {
+                        if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                            let _ = commands::toggle_main_panel(app_handle.clone());
+                        }
+                    },
+                );
+            }
+
             // Secure-by-default: Companion LAN server is opt-in (false) on brand-new installations,
             // while preserving explicit user opt-in ("true") on existing setups.
             let companion_enabled = database
@@ -377,6 +397,8 @@ pub fn run() {
             commands::start_region_capture,
             commands::capture_full_virtual_screen,
             commands::complete_region_capture,
+            commands::copy_region_to_clipboard,
+            commands::save_region_to_file,
             commands::cancel_region_capture,
             commands::save_secret,
             commands::delete_secret,
@@ -412,6 +434,7 @@ pub fn run() {
             commands::get_autostart_enabled,
             commands::set_autostart_enabled,
             commands::register_capture_hotkey,
+            commands::register_toggle_hotkey,
             commands::detect_pen_hardware,
             commands::setup_windows_pen_capture,
             commands::open_windows_pen_settings,
