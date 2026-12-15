@@ -23,8 +23,13 @@ jobs:
       - name: Install frontend dependencies (lockfile)
         run: npm ci
 
-      - name: TypeScript typecheck
-        run: npx tsc --noEmit
+      - name: TypeScript typecheck (Desktop + Companion)
+        shell: pwsh
+        run: |
+          npx tsc --noEmit
+          Push-Location companion
+          npx tsc --noEmit
+          Pop-Location
 
       - name: Run frontend unit tests (Vitest)
         run: npm test

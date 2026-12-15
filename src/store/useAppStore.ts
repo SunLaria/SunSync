@@ -800,6 +800,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           onModelFallback: (fromModel, toModel) => {
             accumulated = '';
             pendingDelta = '';
+            // Reset Companion message buffer so a mid-stream retry/fallback never concatenates onto stale partial text
+            tauriApi
+              .companionBroadcast({
+                type: 'stream_start',
+                conversation_id: conversationId,
+                message_id: assistantMsg.id,
+              })
+              .catch(() => {});
             const isSameModelRetry = fromModel === toModel;
             set((s) => ({
               messages: s.messages.map((m) =>
@@ -1105,6 +1113,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           onModelFallback: (fromModel, toModel) => {
             accumulated = '';
             pendingDelta = '';
+            // Reset Companion message buffer so a mid-stream retry/fallback never concatenates onto stale partial text
+            tauriApi
+              .companionBroadcast({
+                type: 'stream_start',
+                conversation_id: convId,
+                message_id: assistantMessageId,
+              })
+              .catch(() => {});
             const isSameModelRetry = fromModel === toModel;
             set((s) => ({
               messages: s.messages.map((m) =>

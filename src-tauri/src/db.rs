@@ -760,7 +760,7 @@ mod tests {
             .add_message(&c1.id, "user", "Hello", None, None, &[])
             .unwrap();
         let c2 = db
-            .move_messages_to_new_conversation(&[m1.id.clone()], "New", "Math")
+            .move_messages_to_new_conversation(std::slice::from_ref(&m1.id), "New", "Math")
             .unwrap();
         assert_eq!(c2.message_count, 1);
         assert_eq!(db.get_messages(&c2.id).unwrap().len(), 1);
