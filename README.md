@@ -34,22 +34,36 @@ During a fast-paced university Zoom lecture, switching tabs, cropping screenshot
 
 ### 📸 Real App Previews
 
-#### 1. Instant Region Capture & Cursor-Anchored Stylus Quick Menu
-Press `Ctrl + Shift + \`` (or click your **Windows Pen button**), drag around any formula or graph across any monitor, and tap a pen-friendly action — or set a **Default Action** to send automatically the moment you lift the pen.
+#### 1. Instant Region Capture, Copy/Save & Cursor-Anchored Stylus Quick Menu
+Press `Ctrl + Shift + \`` (or click your **Windows Pen button**), drag around any formula or graph across any monitor, and tap **Copy** (lossless clipboard), **Save** (PNG/JPG), or an AI quick action — or set a **Default Action** to send automatically the moment you lift the pen.
 
 <div align="center">
-  <img src="docs/images/preview-region-capture.png" alt="SunSync region selection and cursor-anchored quick menu over a Zoom Algorithms lecture" width="90%" />
+  <img src="docs/images/preview-region-capture.png" alt="SunSync region selection and cursor-anchored quick menu with Copy and Save buttons over a Zoom Algorithms lecture" width="90%" />
 </div>
 
-#### 2. Real-Time Phone / Tablet Companion (`LIVE` Sync)
-Want to keep your lecture screen 100% unobstructed? Scan the built-in QR code from your phone or tablet on the same Wi-Fi network. Capture slides silently on your PC while step-by-step LaTeX solutions stream live to your second screen — complete with iOS/Android Copy, Retry, `- A +` font sizing, Glass/Classic themes, and remote follow-up questions.
+#### 2. Dark & Light Themes — Modern Frosted Glass & Classic Cards
+Switch effortlessly between **Modern Frosted Glass** and **Classic Cards**, in both **Dark** and **Light** modes — complete with aligned Voice Typing (`Win + H`), live keyboard language switcher (`עב` / `EN`), inline **Cancel Thinking (`✕`)**, **Continue**, and compact **Retry** controls.
+
+<div align="center">
+  <img src="docs/images/preview-themes.png" alt="SunSync Dark Glass, Light Glass, and Dark Classic themes side-by-side" width="90%" />
+</div>
+
+#### 3. Built for Windows Stylus / Pen Workflows
+Use a Surface, Lenovo, or Wacom stylus directly during live lectures: bind **`SunSyncCapture.exe`** to capture and **`SunSyncOpen.exe`** to toggle the floating chat HUD, scroll responses naturally with the pen, and long-press to select text.
+
+<div align="center">
+  <img src="docs/images/preview-stylus-workflow.jpg" alt="Student using a Windows digital stylus pen on a 2-in-1 laptop with SunSync HUD and Phone Companion" width="90%" />
+</div>
+
+#### 4. Real-Time Phone / Tablet Companion (`● LIVE` Sync)
+Want to keep your lecture screen 100% unobstructed? Scan the built-in QR code (or enter the one-time **6-digit pairing code** in an iOS/Android Home Screen PWA) on the same Wi-Fi network. Capture slides silently on your PC while step-by-step LaTeX solutions stream live to your second screen — complete with Copy, Retry, Continue, Cancel Thinking, `- A +` font sizing, Glass/Classic themes, and remote follow-up questions.
 
 <div align="center">
   <img src="docs/images/preview-companion-sync.png" alt="Unobstructed Zoom Linear Algebra lecture on PC synced live to SunSync Companion on smartphone" width="90%" />
 </div>
 
-#### 3. Native Windows Pen Settings & Zero-Click Workflow
-When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a dedicated **Pen** tab with 1-click registration of `SunSyncCapture.exe` into **Windows Pen & Windows Ink Settings**, custom default post-selection actions, and output routing preferences.
+#### 5. Native Windows Pen Settings & Zero-Click Workflow
+When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a dedicated **Pen** tab with 1-click registration of both **`SunSyncCapture.exe`** and **`SunSyncOpen.exe`** into **Windows Pen & Windows Ink Settings**, custom default post-selection actions, and output routing preferences.
 
 <div align="center">
   <img src="docs/images/preview-pen-settings.png" alt="SunSync Pen & Stylus configuration tab inside Settings" width="90%" />
@@ -64,7 +78,7 @@ When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a de
 | **⚡ Ultra-Lightweight Native Core** | Built with **Tauri v2 (Rust)** + **SQLite** + **Windows Credential Manager** (never stores plaintext keys). Single-instance tray app (~5 MB installer) where left-click always toggles the app cleanly and right-click opens the tray menu. |
 | **🤖 Unified Multi-Provider AI** | Switch anytime between **Google Gemini** (Native Desktop Google OAuth 2.0 PKCE *or* API Key), **OpenAI**, **Anthropic Claude**, **OpenRouter**, **DeepSeek**, and **100% Offline Local AI** (**Ollama / LM Studio**). Automatic live model discovery & priority fallback on startup. |
 | **🎯 DPI-Aware Multi-Monitor Capture** | Handles mixed DPI scaling (100% / 125% / 150%) and negative monitor coordinates. Choose **Freeze Screen** (catch fast slides) or **Live Screen** (keep video running underneath). Universal Drag & Drop for images, PDFs, code, and text. |
-| **🖊️ Native Windows Pen & Stylus Support** | Automatically detects integrated & external pens (Windows Ink, Surface, Lenovo, Wacom). One-click registration of **`SunSyncCapture.exe`** into **Windows Pen Settings** (`ms-settings:pen`) + customizable default action on pen release. |
+| **🖊️ Native Windows Pen & Voice Support** | Automatically detects integrated & external pens (Windows Ink, Surface, Lenovo, Wacom). One-click registration of **`SunSyncCapture.exe`** (capture) and **`SunSyncOpen.exe`** (open/toggle chat) + `Ctrl + Shift + Tab` global toggle + **Windows Voice Typing (`Win + H`)** + live keyboard language switcher (`עב` / `EN`). |
 | **🧠 Vision-Aware Smart Topic Routing** | Inspects each newly captured screenshot against your active chat's topic: keeps related slides in the same conversation, or opens a freshly titled chat for a new subject while archiving the previous one cleanly in History. |
 | **🎨 Frosted Glass & Classic Themes** | Choose between **Modern Glass** (frosted translucent overlay & editorial answers) and **Classic Cards**, in both **Dark** and **Light** modes — on both PC and Companion. |
 | **📐 Academic Rendering & Bilingual UX** | Full Markdown + **KaTeX** LaTeX (`$...$` / `$$...$$`) + syntax-highlighted code blocks with 1-click Copy + automatic RTL/LTR (`dir="auto"`) + full **English & Hebrew** UI + `- A +` typography control + **Exclude from Screen Share** (`WDA_EXCLUDEFROMCAPTURE`). |
