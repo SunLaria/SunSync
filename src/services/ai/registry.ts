@@ -37,8 +37,8 @@ export function createAIProvider(providerId: ProviderId, settings: AppSettings):
         baseUrl: 'https://openrouter.ai/api',
         secretKey: 'openrouter_api_key',
         extraHeaders: {
-          'HTTP-Referer': 'https://studylens.local',
-          'X-Title': 'StudyLens AI',
+          'HTTP-Referer': 'https://github.com/SunLaria/SunSync',
+          'X-Title': 'SunSync',
         },
       });
     case 'deepseek':

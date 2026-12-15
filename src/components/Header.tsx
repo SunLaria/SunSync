@@ -70,7 +70,7 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
   return (
     <header
       data-tauri-drag-region
-      className={`flex h-12 shrink-0 items-center justify-between gap-1.5 border-b px-2.5 ${
+      className={`relative z-30 flex h-12 shrink-0 items-center justify-between gap-1.5 border-b px-2.5 ${
         settings.uiStyle === 'classic'
           ? 'border-black/10 bg-[#f8fafc] dark:border-white/10 dark:bg-[#161923]'
           : 'border-black/[0.08] bg-black/[0.02] backdrop-blur-md dark:border-white/[0.08] dark:bg-white/[0.03]'
@@ -110,20 +110,30 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
 
           {menuOpen && (
             <div
-              className={`absolute start-0 top-10 z-40 w-64 overflow-hidden rounded-2xl border border-black/10 p-1.5 shadow-2xl dark:border-white/[0.15] animate-pop-in ${
+              className={`absolute start-0 top-10 z-50 w-64 overflow-hidden rounded-2xl border border-black/15 p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.55)] dark:border-white/[0.16] animate-pop-in ${
                 settings.uiStyle === 'classic'
                   ? 'bg-[#f8fafc] dark:bg-[#161923]'
-                  : 'sunsync-glass-shell'
+                  : 'bg-[#f8fafc]/95 backdrop-blur-2xl dark:bg-[#121624]/95'
               }`}
             >
               <div className="max-h-72 space-y-1.5 overflow-y-auto">
-                {(Object.keys(PROVIDER_CATALOG) as ProviderId[]).map((pid) => {
+                {(Object.keys(PROVIDER_CATALOG) as ProviderId[])
+                  .filter((pid) =>
+                    settings.activeProvider === 'gemini_oauth'
+                      ? pid !== 'gemini_apikey'
+                      : pid !== 'gemini_oauth'
+                  )
+                  .map((pid) => {
                   const meta = PROVIDER_CATALOG[pid];
                   const isCurrentProvider = settings.activeProvider === pid;
+                  const displayName =
+                    pid === 'gemini_apikey' || pid === 'gemini_oauth'
+                      ? 'Google Gemini'
+                      : meta.name;
                   return (
                     <div key={pid} className="rounded-lg p-1">
                       <div className="px-2 py-0.5 text-start text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
-                        {meta.name}
+                        {displayName}
                       </div>
                       <div className="mt-0.5 space-y-0.5">
                         {getEffectiveModels(pid, dynamicModels).map((m) => {

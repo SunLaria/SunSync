@@ -4,6 +4,7 @@ release/
 src-tauri/target/
 src-tauri/capture-trigger/target/
 src-tauri/companion-dist/
+src-tauri/gen/
 src-tauri/StudyLensCapture.exe
 src-tauri/SunSyncCapture.exe
 *.log

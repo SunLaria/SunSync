@@ -11,6 +11,7 @@ import {
   RotateCw,
   Search,
   Sparkles,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type {
@@ -59,6 +60,9 @@ export const CompanionApp: React.FC = () => {
   const [pinError, setPinError] = useState<string | null>(null);
 
   const [connected, setConnected] = useState(false);
+  const [pcUnreachable, setPcUnreachable] = useState(false);
+  const [retryingConn, setRetryingConn] = useState(false);
+  const [wsReconnectNonce, setWsReconnectNonce] = useState(0);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState('');
 
@@ -93,6 +97,7 @@ export const CompanionApp: React.FC = () => {
   }, [fontSize]);
 
   const activeIdRef = useRef<string | null>(null);
+  const streamingMsgIdRef = useRef<string | null>(null);
   const lastTurnCountRef = useRef(0);
   const lastConvIdRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -100,39 +105,97 @@ export const CompanionApp: React.FC = () => {
     usePenScroll(scrollRef);
 
   activeIdRef.current = activeId;
+  streamingMsgIdRef.current = streamingMsgId;
 
   const authHeaders = useCallback((): Record<string, string> => {
     return pin ? { 'x-companion-pin': pin } : {};
   }, [pin]);
 
   const fetchConversations = useCallback(async () => {
-    const res = await fetch('/api/conversations', { headers: authHeaders() });
-    if (res.status === 401) {
-      setPinRequired(true);
-      setPinError('נדרש קוד PIN תקף כדי להתחבר');
-      return;
-    }
-    if (!res.ok) return;
-    setPinRequired(false);
-    setPinError(null);
-    const list = (await res.json()) as ConversationRecord[];
-    setConversations(list);
-    if (!activeIdRef.current && list.length > 0) {
-      setActiveId(list[0].id);
+    try {
+      const res = await fetch('/api/conversations', { headers: authHeaders() });
+      if (res.status === 401) {
+        setPinRequired(true);
+        setPinError('נדרש קוד PIN תקף כדי להתחבר');
+        return;
+      }
+      if (!res.ok) return;
+      setPinRequired(false);
+      setPinError(null);
+      setPcUnreachable(false);
+      const list = (await res.json()) as ConversationRecord[];
+      setConversations(list);
+      try {
+        localStorage.setItem('sunsync_cache_convs', JSON.stringify(list.slice(0, 60)));
+      } catch {
+        // ignore storage quota
+      }
+      if (!activeIdRef.current && list.length > 0) {
+        setActiveId(list[0].id);
+      }
+    } catch {
+      setPcUnreachable(true);
     }
   }, [authHeaders]);
 
   const fetchMessages = useCallback(
     async (convId: string) => {
-      const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}/messages`, {
-        headers: authHeaders(),
-      });
-      if (!res.ok) return;
-      const msgs = (await res.json()) as MessageRecord[];
-      setMessages(msgs);
+      try {
+        const res = await fetch(`/api/conversations/${encodeURIComponent(convId)}/messages`, {
+          headers: authHeaders(),
+        });
+        if (!res.ok) return;
+        setPcUnreachable(false);
+        const msgs = (await res.json()) as MessageRecord[];
+        setMessages((prev) => {
+          const liveId = streamingMsgIdRef.current;
+          if (!liveId) return msgs;
+          const prevLive = prev.find((m) => m.id === liveId);
+          if (!prevLive) return msgs;
+          return msgs.map((m) =>
+            m.id === liveId && prevLive.content.length > m.content.length
+              ? { ...m, content: prevLive.content }
+              : m
+          );
+        });
+        try {
+          // Cache lightweight message copies (omit huge inline base64 strings so storage stays small)
+          const slim = msgs.map((m) => ({
+            ...m,
+            attachments: m.attachments.map((a) => ({ ...a, dataBase64: '' })),
+          }));
+          localStorage.setItem(`sunsync_cache_msgs_${convId}`, JSON.stringify(slim));
+        } catch {
+          // ignore storage quota
+        }
+      } catch {
+        setPcUnreachable(true);
+        // Load cached messages for offline reading if available
+        try {
+          const cached = localStorage.getItem(`sunsync_cache_msgs_${convId}`);
+          if (cached) {
+            setMessages(JSON.parse(cached) as MessageRecord[]);
+          }
+        } catch {
+          // ignore
+        }
+      }
     },
     [authHeaders]
   );
+
+  const handleManualReconnect = async () => {
+    setRetryingConn(true);
+    setWsReconnectNonce((n) => n + 1);
+    try {
+      await fetchConversations();
+      if (activeIdRef.current) {
+        await fetchMessages(activeIdRef.current);
+      }
+    } finally {
+      setTimeout(() => setRetryingConn(false), 500);
+    }
+  };
 
   // Initial load + PIN check
   useEffect(() => {
@@ -210,6 +273,7 @@ export const CompanionApp: React.FC = () => {
 
       ws.onopen = () => {
         setConnected(true);
+        setPcUnreachable(false);
         fetchConversations().catch(() => {});
         if (activeIdRef.current) {
           fetchMessages(activeIdRef.current).catch(() => {});
@@ -290,6 +354,7 @@ export const CompanionApp: React.FC = () => {
 
       ws.onclose = () => {
         setConnected(false);
+        setPcUnreachable(true);
         if (!closedByUnmount) {
           reconnectTimer = window.setTimeout(connect, 2200);
         }
@@ -307,7 +372,7 @@ export const CompanionApp: React.FC = () => {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [fetchConversations, fetchMessages, pin, pinRequired]);
+  }, [fetchConversations, fetchMessages, pin, pinRequired, wsReconnectNonce]);
 
   const groupedConversations = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -439,7 +504,10 @@ export const CompanionApp: React.FC = () => {
           sidebarOpen ? 'translate-x-0' : isHe ? 'translate-x-full' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-14 items-center justify-between border-b border-white/[0.08] px-4">
+        <div
+          style={{ paddingTop: 'max(14px, env(safe-area-inset-top, 0px))' }}
+          className="flex items-center justify-between border-b border-white/[0.08] px-4 pb-3"
+        >
           <div className="flex items-center gap-2">
             <Sparkles className="h-4 w-4 text-indigo-400" />
             <span className="text-sm font-bold tracking-tight">SunSync</span>
@@ -474,11 +542,12 @@ export const CompanionApp: React.FC = () => {
           ) : (
             groupedConversations.map(([topic, items]) => (
               <div key={topic}>
-                <div className="mb-1.5 flex items-center gap-1.5 px-2 text-[11px] font-semibold text-slate-400">
-                  <Folder className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>{topic}</span>
+                <div className="mb-1.5 flex items-center gap-1.5 px-1.5 text-[11px] font-semibold text-slate-300">
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                  <span className="truncate">{topic}</span>
+                  <span className="text-[10px] font-normal text-slate-500">({items.length})</span>
                 </div>
-                <div className="space-y-1">
+                <div className="ms-3 space-y-1 border-s border-white/[0.12] ps-2.5">
                   {items.map((conv) => {
                     const active = conv.id === activeId;
                     return (
@@ -514,7 +583,12 @@ export const CompanionApp: React.FC = () => {
             ))
           )}
         </div>
-        <div className="border-t border-white/[0.08] p-3">
+        <div
+          style={{
+            paddingBottom: 'max(12px, calc(env(safe-area-inset-bottom, 0px) - 12px))',
+          }}
+          className="border-t border-white/[0.08] px-3 pt-3"
+        >
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
             <span>{isHe ? 'ערכת עיצוב' : 'UI Style'}</span>
             <div className="flex rounded-lg bg-white/5 p-0.5">
@@ -552,7 +626,8 @@ export const CompanionApp: React.FC = () => {
       {/* Main Synced Chat Area */}
       <main className="relative flex min-w-0 flex-1 flex-col">
         <header
-          className={`flex h-14 shrink-0 items-center justify-between gap-2 border-b px-3 ${
+          style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+          className={`flex min-h-14 shrink-0 items-center justify-between gap-2 border-b px-3 py-2 ${
             uiStyle === 'classic'
               ? 'border-white/10 bg-[#131722]'
               : 'border-white/[0.08] bg-white/[0.04] backdrop-blur-2xl'
@@ -671,7 +746,7 @@ export const CompanionApp: React.FC = () => {
           </div>
         )}
 
-        {/* Messages */}
+        {/* Messages OR Full-Screen Offline Screen */}
         <div
           ref={scrollRef}
           onScroll={updateCompanionScrollBottom}
@@ -680,7 +755,29 @@ export const CompanionApp: React.FC = () => {
             penLockNoSelect ? 'pen-no-select' : ''
           }`}
         >
-          {!activeConv ? (
+          {!connected && pcUnreachable ? (
+            <div className="flex h-full flex-col items-center justify-center px-5 text-center text-slate-300">
+              <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-rose-500/35 bg-rose-500/15 text-rose-400 shadow-xl">
+                <WifiOff className="h-8 w-8" />
+              </div>
+              <div className="text-lg font-bold text-white">
+                {isHe ? 'אין חיבור לתוכנה במחשב' : 'No connection to SunSync on PC'}
+              </div>
+              <p className="mt-2 max-w-xs text-xs leading-relaxed text-slate-400">
+                {isHe
+                  ? 'ודא ש-SunSync פתוחה במחשב ושאתה מחובר לאותה רשת Wi-Fi. אם כתובת הרשת השתנתה — סרוק שוב את ה-QR.'
+                  : 'Make sure SunSync is running on your PC on the same Wi-Fi network. If your IP changed, re-scan the QR code.'}
+              </p>
+              <button
+                type="button"
+                onClick={handleManualReconnect}
+                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-500 to-sky-500 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-500/30 transition hover:brightness-110 active:scale-95"
+              >
+                <RotateCw className={`h-4 w-4 ${retryingConn ? 'animate-spin' : ''}`} />
+                <span>{retryingConn ? (isHe ? 'מתחבר...' : 'Connecting...') : isHe ? 'ניסיון שוב' : 'Try Again'}</span>
+              </button>
+            </div>
+          ) : !activeConv ? (
             <div className="flex h-full flex-col items-center justify-center text-center text-slate-400">
               <Sparkles className="mb-3 h-10 w-10 text-indigo-400/70" />
               <div className="text-base font-semibold text-slate-200">
@@ -815,11 +912,12 @@ export const CompanionApp: React.FC = () => {
         </div>
 
         {/* Floating Scroll-to-Bottom Pill when answer extends below the fold */}
-        {showScrollBottom && activeConv && (
+        {showScrollBottom && activeConv && (connected || !pcUnreachable) && (
           <button
             type="button"
             onClick={scrollCompanionToBottom}
-            className="absolute bottom-[82px] left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-[#151a2b]/95 px-3 py-1.5 text-[11px] font-medium text-slate-100 shadow-xl backdrop-blur-md transition hover:border-indigo-400"
+            style={{ bottom: 'calc(70px + max(0px, env(safe-area-inset-bottom, 0px) - 10px))' }}
+            className="absolute left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-[#151a2b]/95 px-3 py-1.5 text-[11px] font-medium text-slate-100 shadow-xl backdrop-blur-md transition hover:border-indigo-400"
           >
             <ArrowDown className="h-3.5 w-3.5 text-indigo-400" />
             <span>{isHe ? 'למטה' : 'Latest'}</span>
@@ -827,12 +925,15 @@ export const CompanionApp: React.FC = () => {
         )}
 
         {/* Send follow-up from Companion back to PC */}
-        {activeConv && (
+        {activeConv && (connected || !pcUnreachable) && (
           <form
             onSubmit={handleSendFollowUp}
-            className="shrink-0 border-t border-white/[0.07] bg-white/[0.02] p-3 backdrop-blur-xl"
+            style={{
+              paddingBottom: 'max(10px, calc(env(safe-area-inset-bottom, 0px) - 8px))',
+            }}
+            className="shrink-0 border-t border-white/[0.08] bg-[#131828]/95 px-3 pt-2 backdrop-blur-xl"
           >
-            <div className="mx-auto flex max-w-3xl items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] p-1.5 shadow-inner focus-within:border-indigo-400/60 focus-within:ring-2 focus-within:ring-indigo-500/20">
+            <div className="mx-auto flex max-w-3xl items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] p-1 shadow-inner focus-within:border-indigo-400/60 focus-within:ring-2 focus-within:ring-indigo-500/20">
               <input
                 type="text"
                 dir={followUp ? 'auto' : dir}
@@ -843,12 +944,12 @@ export const CompanionApp: React.FC = () => {
                     ? 'שלח שאלת המשך מהמכשיר למחשב...'
                     : 'Send a follow-up question to PC...'
                 }
-                className="flex-1 bg-transparent px-2.5 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none"
+                className="flex-1 bg-transparent px-2.5 py-1.5 text-sm text-white placeholder:text-slate-500 focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={!followUp.trim() || sendingFollowUp || !connected}
-                className="flex h-10 w-10 items-center justify-center rounded-lg bg-indigo-500 text-white transition hover:bg-indigo-600 disabled:opacity-40"
+                className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500 text-white transition hover:bg-indigo-600 disabled:opacity-40"
               >
                 <ArrowUp className="h-4 w-4" />
               </button>

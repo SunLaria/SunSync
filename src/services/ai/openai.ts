@@ -29,13 +29,28 @@ function toOpenAIMessages(systemPrompt: string, messages: AIMessageInput[]) {
         contentParts.push({ type: 'text', text: m.content });
       }
       for (const att of m.attachments) {
-        contentParts.push({
-          type: 'image_url',
-          image_url: {
-            url: `data:${att.mimeType};base64,${att.dataBase64}`,
-            detail: 'auto',
-          },
-        });
+        if (att.mimeType.startsWith('image/')) {
+          contentParts.push({
+            type: 'image_url',
+            image_url: {
+              url: `data:${att.mimeType};base64,${att.dataBase64}`,
+              detail: 'auto',
+            },
+          });
+        } else if (att.mimeType === 'application/pdf') {
+          contentParts.push({
+            type: 'file',
+            file: {
+              filename: 'document.pdf',
+              file_data: `data:application/pdf;base64,${att.dataBase64}`,
+            },
+          });
+        } else {
+          contentParts.push({
+            type: 'text',
+            text: `[Attached file (${att.mimeType}) — binary preview not supported by this provider]`,
+          });
+        }
       }
       result.push({ role: m.role, content: contentParts });
     } else {
@@ -71,7 +86,7 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 
   async streamChat(req: AIStreamRequest): Promise<AICompletionResult> {
-    const isReasoningModel = req.model.startsWith('o3') || req.model.startsWith('o1');
+    const isReasoningModel = /^(o1|o3|o4)\b/.test(req.model);
     const body: Record<string, unknown> = {
       model: req.model,
       stream: true,
@@ -80,6 +95,8 @@ export class OpenAICompatibleProvider implements AIProvider {
     if (!isReasoningModel) {
       body.temperature = req.temperature ?? 0.4;
       body.max_tokens = req.maxTokens ?? 4096;
+    } else {
+      body.max_completion_tokens = req.maxTokens ?? 4096;
     }
 
     let fullText = '';
@@ -138,16 +155,21 @@ export class OpenAICompatibleProvider implements AIProvider {
           ]
         : prompt;
 
+    const isReasoningModel = /^(o1|o3|o4)\b/.test(model);
     const body: Record<string, unknown> = {
       model,
       stream: false,
-      temperature: 0.1,
-      max_tokens: 220,
       messages: [
         { role: 'system', content: 'Return ONLY valid raw JSON with no markdown fences.' },
         { role: 'user', content: userContent },
       ],
     };
+    if (isReasoningModel) {
+      body.max_completion_tokens = 260;
+    } else {
+      body.temperature = 0.1;
+      body.max_tokens = 220;
+    }
     const res = await transportRequest({
       method: 'POST',
       url: this.chatEndpoint(),
@@ -185,15 +207,22 @@ export class OpenAICompatibleProvider implements AIProvider {
         };
       }
 
+      const isReasoningModel = /^(o1|o3|o4)\b/.test(model);
+      const probeBody: Record<string, unknown> = {
+        model,
+        messages: [{ role: 'user', content: 'Hi' }],
+      };
+      if (isReasoningModel) {
+        probeBody.max_completion_tokens = 32;
+      } else {
+        probeBody.max_tokens = 32;
+      }
+
       const res = await transportRequest({
         method: 'POST',
         url: this.chatEndpoint(),
         headers: this.buildHeaders(),
-        body: JSON.stringify({
-          model,
-          max_tokens: 32,
-          messages: [{ role: 'user', content: 'Hi' }],
-        }),
+        body: JSON.stringify(probeBody),
         timeoutMs: 12000,
         signal,
       });
@@ -214,13 +243,15 @@ export class OpenAICompatibleProvider implements AIProvider {
 }
 
 /** Fetches installed models from a local Ollama server. */
-export async function fetchOllamaModels(baseUrl: string): Promise<string[]> {
+export async function fetchOllamaModels(baseUrl: string, signal?: AbortSignal): Promise<string[]> {
   try {
     const clean = baseUrl.replace(/\/+$/, '');
     const res = await transportRequest({
       method: 'GET',
       url: `${clean}/api/tags`,
       headers: {},
+      timeoutMs: 4500,
+      signal,
     });
     if (res.status < 200 || res.status >= 300) return [];
     const data = JSON.parse(res.body);

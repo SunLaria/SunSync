@@ -106,7 +106,8 @@ Return ONLY raw valid JSON:
       .replace(/^```\s*/i, '')
       .replace(/```$/i, '')
       .trim();
-    const parsed = JSON.parse(cleaned);
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
 
     const detectedTitle =
       typeof parsed.title === 'string' && parsed.title.trim()

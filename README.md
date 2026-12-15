@@ -1,6 +1,8 @@
 <div align="center">
 
-# ✦ SunSync
+<img src="docs/images/sunsync-icon.png" alt="SunSync Icon" width="88" height="88" />
+
+# SunSync
 
 **Ultra-lightweight Universal AI Study Assistant Overlay for Windows — built for live Zoom lectures, Stylus/Pen workflows, Multi-Monitor setups, and Real-Time Phone Companion Sync.**
 

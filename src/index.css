@@ -235,3 +235,10 @@ body,
   border-radius: 5px;
   background: rgba(99, 102, 241, 0.14);
 }
+
+/* Override nested select-text during active Stylus/Pen scroll drags */
+.pen-no-select,
+.pen-no-select * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}

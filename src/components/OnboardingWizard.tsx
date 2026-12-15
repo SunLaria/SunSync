@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
   ArrowLeft,
@@ -16,7 +16,6 @@ import {
   Loader2,
   ShieldCheck,
   Sparkles,
-  UserCheck,
   XCircle,
 } from 'lucide-react';
 import { STRINGS } from '@shared/i18n';
@@ -27,7 +26,8 @@ import { findBestWorkingModel } from '@/services/ai/registry';
 import { PROVIDER_CATALOG } from '@/services/ai/types';
 import { useAppStore } from '@/store/useAppStore';
 
-type WizardChoice = 'gemini_apikey' | 'gemini_oauth' | 'ollama' | 'other_api';
+type WizardChoice = 'google' | 'ollama' | 'other_api';
+type GoogleAuthMode = 'apikey' | 'cloud_oauth';
 
 const OTHER_PROVIDERS: ProviderId[] = ['openai', 'anthropic', 'openrouter', 'deepseek'];
 
@@ -39,10 +39,12 @@ export const OnboardingWizard: React.FC = () => {
   const isRtl = t.dir === 'rtl';
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [choice, setChoice] = useState<WizardChoice>('gemini_apikey');
+  const [choice, setChoice] = useState<WizardChoice>('google');
+  const [googleMode, setGoogleMode] = useState<GoogleAuthMode>('apikey');
   const [otherProvider, setOtherProvider] = useState<ProviderId>('openai');
 
   const [apiKey, setApiKey] = useState('');
+  const [clipboardAutoFilled, setClipboardAutoFilled] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [clientId, setClientId] = useState(settings.googleOAuthClientId);
   const [clientSecret, setClientSecret] = useState('');
@@ -66,8 +68,33 @@ export const OnboardingWizard: React.FC = () => {
     });
   };
 
-  const resolvedProviderId: ProviderId = choice === 'other_api' ? otherProvider : choice;
+  const resolvedProviderId: ProviderId =
+    choice === 'other_api'
+      ? otherProvider
+      : choice === 'ollama'
+        ? 'ollama'
+        : googleMode === 'cloud_oauth'
+          ? 'gemini_oauth'
+          : 'gemini_apikey';
   const resolvedMeta = PROVIDER_CATALOG[resolvedProviderId];
+
+  // Auto-detect a freshly copied Gemini API key (AIza...) when returning from Google AI Studio
+  useEffect(() => {
+    if (step !== 2 || choice !== 'google' || googleMode !== 'apikey') return;
+    const onFocus = async () => {
+      try {
+        const clip = (await navigator.clipboard.readText())?.trim();
+        if (clip && /^AIza[0-9A-Za-z_-]{30,}$/.test(clip) && !apiKey) {
+          setApiKey(clip);
+          setClipboardAutoFilled(true);
+        }
+      } catch {
+        // ignore clipboard permission errors
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [step, choice, googleMode, apiKey]);
 
   const openExternal = async (url: string) => {
     if (isTauriRuntime()) {
@@ -98,7 +125,7 @@ export const OnboardingWizard: React.FC = () => {
     setTestingStatus(null);
     setTestResult(null);
     try {
-      if (choice === 'gemini_apikey' || choice === 'other_api') {
+      if ((choice === 'google' && googleMode === 'apikey') || choice === 'other_api') {
         const keyTrimmed = apiKey.trim();
         if (!keyTrimmed) {
           setTestResult({ ok: false, msg: o.missingTokenErr });
@@ -112,7 +139,7 @@ export const OnboardingWizard: React.FC = () => {
           activeProvider: resolvedProviderId,
           activeModel: resolvedMeta.defaultModel,
         });
-      } else if (choice === 'gemini_oauth') {
+      } else if (choice === 'google' && googleMode === 'cloud_oauth') {
         if (!clientId.trim()) {
           setTestResult({ ok: false, msg: o.missingClientIdErr });
           setTesting(false);
@@ -188,13 +215,16 @@ export const OnboardingWizard: React.FC = () => {
   return (
     <div dir={t.dir} className="flex min-h-0 flex-1 flex-col bg-surface text-xs">
       {/* Top Banner + Language Quick Toggle + Stepper */}
-      <div className="shrink-0 border-b border-black/10 bg-surface-elevated/60 px-5 py-3.5 dark:border-white/10">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
+      <div
+        data-tauri-drag-region
+        className="shrink-0 select-none border-b border-black/10 bg-surface-elevated/60 px-5 py-3.5 dark:border-white/10"
+      >
+        <div data-tauri-drag-region className="flex items-center justify-between gap-2">
+          <div data-tauri-drag-region className="flex items-center gap-2.5">
+            <div className="pointer-events-none flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent">
               <Sparkles className="h-5 w-5" />
             </div>
-            <div>
+            <div className="pointer-events-none">
               <h1 className="text-sm font-bold text-ink">{o.welcome}</h1>
               <p className="text-[11px] text-ink-secondary">{o.stepProgress(step)}</p>
             </div>
@@ -235,41 +265,29 @@ export const OnboardingWizard: React.FC = () => {
               <p className="mt-0.5 text-[11px] text-ink-secondary">{o.step1Sub}</p>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <button
                 type="button"
-                onClick={() => setChoice('gemini_apikey')}
+                onClick={() => setChoice('google')}
                 className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-start transition ${
-                  choice === 'gemini_apikey'
+                  choice === 'google'
                     ? 'border-accent bg-accent-soft/80 ring-1 ring-accent/40'
                     : 'border-black/10 bg-surface-elevated hover:border-accent/40 dark:border-white/10'
                 }`}
               >
-                <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
-                    <span>{o.geminiKeyTitle}</span>
+                    <span>Google / Gemini</span>
                     <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-400">
-                      {o.geminiKeyBadge}
+                      {settings.language === 'he' ? 'מומלץ · חינם' : 'Recommended · Free'}
                     </span>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-ink-secondary">{o.geminiKeyDesc}</div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setChoice('gemini_oauth')}
-                className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-start transition ${
-                  choice === 'gemini_oauth'
-                    ? 'border-accent bg-accent-soft/80 ring-1 ring-accent/40'
-                    : 'border-black/10 bg-surface-elevated hover:border-accent/40 dark:border-white/10'
-                }`}
-              >
-                <UserCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-ink">{o.oauthTitle}</div>
-                  <div className="mt-0.5 text-[11px] text-ink-secondary">{o.oauthDesc}</div>
+                  <div className="mt-0.5 text-[11px] text-ink-secondary">
+                    {settings.language === 'he'
+                      ? 'מפתח Gemini API מ-Google AI Studio (ישירות מול Google) או Google Cloud OAuth.'
+                      : 'Gemini API Key from Google AI Studio (direct to Google) or Google Cloud OAuth.'}
+                  </div>
                 </div>
               </button>
 
@@ -310,44 +328,182 @@ export const OnboardingWizard: React.FC = () => {
 
         {step === 2 && (
           <div className="space-y-4">
-            {(choice === 'gemini_apikey' || choice === 'other_api') && (
-              <>
-                {choice === 'other_api' && (
-                  <div className="space-y-1.5">
-                    <label className="block font-semibold text-ink">{o.chooseProvider}</label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {OTHER_PROVIDERS.map((pid) => {
-                        const meta = PROVIDER_CATALOG[pid];
-                        return (
-                          <button
-                            key={pid}
-                            type="button"
-                            onClick={() => {
-                              setOtherProvider(pid);
-                              setTestResult(null);
-                            }}
-                            className={`rounded-xl border px-3 py-2 text-start font-medium transition ${
-                              otherProvider === pid
-                                ? 'border-accent bg-accent-soft text-ink'
-                                : 'border-black/10 bg-surface-elevated text-ink-secondary dark:border-white/10'
-                            }`}
-                          >
-                            {meta.shortName}
-                          </button>
-                        );
-                      })}
+            {choice === 'google' && (
+              <div className="space-y-3.5">
+                {/* Unified 2-mode Google / Gemini Switcher (Direct API Key vs Google Cloud OAuth) */}
+                <div className="grid grid-cols-2 gap-1 rounded-xl border border-black/10 bg-surface-elevated p-1 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleMode('apikey');
+                      setTestResult(null);
+                    }}
+                    className={`rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
+                      googleMode === 'apikey'
+                        ? 'bg-accent text-white shadow-sm'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    Gemini API Key
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGoogleMode('cloud_oauth');
+                      setTestResult(null);
+                    }}
+                    className={`rounded-lg px-2 py-2 text-[11px] font-semibold transition ${
+                      googleMode === 'cloud_oauth'
+                        ? 'bg-accent text-white shadow-sm'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    Google Cloud OAuth
+                  </button>
+                </div>
+
+                {googleMode === 'apikey' && (
+                  <div className="space-y-3">
+                    <div>
+                      <div className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                        <KeyRound className="h-4 w-4 text-accent" />
+                        <span>{o.enterTokenTitle('Gemini')}</span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
+                        {o.enterGeminiDesc}
+                      </p>
+                    </div>
+
+                    {PROVIDER_CATALOG.gemini_apikey.helpUrl && (
+                      <button
+                        type="button"
+                        onClick={() => openExternal(PROVIDER_CATALOG.gemini_apikey.helpUrl!)}
+                        className="flex w-full items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft/50 px-3.5 py-2.5 text-start text-xs font-medium text-accent transition hover:bg-accent-soft"
+                      >
+                        <span>{o.getGeminiKeyBtn}</span>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                      </button>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <label className="block font-semibold text-ink">{o.tokenLabel}</label>
+                      <div className="flex items-center gap-1.5 rounded-xl border border-black/15 bg-surface-elevated px-2.5 py-1.5 focus-within:border-accent dark:border-white/15">
+                        <input
+                          type={showKey ? 'text' : 'password'}
+                          dir="ltr"
+                          autoFocus
+                          value={apiKey}
+                          onChange={(e) => setApiKey(e.target.value)}
+                          placeholder={o.geminiPlaceholder}
+                          className="flex-1 bg-transparent py-1 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-muted focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowKey((v) => !v)}
+                          className="rounded-lg p-1.5 text-ink-secondary hover:bg-white/10 hover:text-ink"
+                        >
+                          {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handlePasteFromClipboard}
+                          className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-medium text-ink hover:bg-accent hover:text-white"
+                        >
+                          <ClipboardPaste className="h-3 w-3" />
+                          <span>{o.paste}</span>
+                        </button>
+                      </div>
+                      {clipboardAutoFilled && (
+                        <div className="rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-[11px] text-emerald-400">
+                          {settings.language === 'he'
+                            ? 'זיהינו מפתח Gemini מהלוח והדבקנו אותו אוטומטית! לחץ בדוק חיבור והמשך.'
+                            : 'Detected a Gemini API key from your clipboard and pasted it automatically!'}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        <span>{o.secureNote}</span>
+                      </div>
                     </div>
                   </div>
                 )}
+
+                {googleMode === 'cloud_oauth' && (
+                  <div className="space-y-3">
+                    <div>
+                      <div className="text-sm font-semibold text-ink">{o.oauthStepTitle}</div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
+                        {o.oauthStepDesc}
+                      </p>
+                    </div>
+
+                    <div className="space-y-3">
+                      <div className="space-y-1">
+                        <label className="block font-semibold text-ink">Google OAuth Client ID</label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          autoFocus
+                          value={clientId}
+                          onChange={(e) => setClientId(e.target.value)}
+                          placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                          className="w-full rounded-xl border border-black/15 bg-surface-elevated px-3 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none dark:border-white/15"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block font-semibold text-ink">
+                          Client Secret{' '}
+                          <span className="font-normal text-ink-muted">{o.optional}</span>
+                        </label>
+                        <input
+                          type="password"
+                          dir="ltr"
+                          value={clientSecret}
+                          onChange={(e) => setClientSecret(e.target.value)}
+                          placeholder="GOCSPX-..."
+                          className="w-full rounded-xl border border-black/15 bg-surface-elevated px-3 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none dark:border-white/15"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {choice === 'other_api' && (
+              <>
+                <div className="space-y-1.5">
+                  <label className="block font-semibold text-ink">{o.chooseProvider}</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {OTHER_PROVIDERS.map((pid) => {
+                      const meta = PROVIDER_CATALOG[pid];
+                      return (
+                        <button
+                          key={pid}
+                          type="button"
+                          onClick={() => {
+                            setOtherProvider(pid);
+                            setTestResult(null);
+                          }}
+                          className={`rounded-xl border px-3 py-2 text-start font-medium transition ${
+                            otherProvider === pid
+                              ? 'border-accent bg-accent-soft text-ink'
+                              : 'border-black/10 bg-surface-elevated text-ink-secondary dark:border-white/10'
+                          }`}
+                        >
+                          {meta.shortName}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
                 <div>
                   <div className="text-sm font-semibold text-ink">
                     {o.enterTokenTitle(resolvedMeta.shortName)}
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
-                    {choice === 'gemini_apikey'
-                      ? o.enterGeminiDesc
-                      : o.enterOtherDesc(resolvedMeta.shortName)}
+                    {o.enterOtherDesc(resolvedMeta.shortName)}
                   </p>
                 </div>
 
@@ -357,11 +513,7 @@ export const OnboardingWizard: React.FC = () => {
                     onClick={() => openExternal(resolvedMeta.helpUrl!)}
                     className="flex w-full items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft/50 px-3.5 py-2.5 text-start text-xs font-medium text-accent transition hover:bg-accent-soft"
                   >
-                    <span>
-                      {choice === 'gemini_apikey'
-                        ? o.getGeminiKeyBtn
-                        : o.getOtherKeyBtn(resolvedMeta.shortName)}
-                    </span>
+                    <span>{o.getOtherKeyBtn(resolvedMeta.shortName)}</span>
                     <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                   </button>
                 )}
@@ -375,9 +527,7 @@ export const OnboardingWizard: React.FC = () => {
                       autoFocus
                       value={apiKey}
                       onChange={(e) => setApiKey(e.target.value)}
-                      placeholder={
-                        choice === 'gemini_apikey' ? o.geminiPlaceholder : o.otherPlaceholder
-                      }
+                      placeholder={o.otherPlaceholder}
                       className="flex-1 bg-transparent py-1 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-muted focus:outline-none"
                     />
                     <button
@@ -399,46 +549,6 @@ export const OnboardingWizard: React.FC = () => {
                   <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                     <span>{o.secureNote}</span>
-                  </div>
-                </div>
-              </>
-            )}
-
-            {choice === 'gemini_oauth' && (
-              <>
-                <div>
-                  <div className="text-sm font-semibold text-ink">{o.oauthStepTitle}</div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
-                    {o.oauthStepDesc}
-                  </p>
-                </div>
-
-                <div className="space-y-3">
-                  <div className="space-y-1">
-                    <label className="block font-semibold text-ink">Google OAuth Client ID</label>
-                    <input
-                      type="text"
-                      dir="ltr"
-                      autoFocus
-                      value={clientId}
-                      onChange={(e) => setClientId(e.target.value)}
-                      placeholder="1234567890-xxxx.apps.googleusercontent.com"
-                      className="w-full rounded-xl border border-black/15 bg-surface-elevated px-3 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none dark:border-white/15"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="block font-semibold text-ink">
-                      Client Secret{' '}
-                      <span className="font-normal text-ink-muted">{o.optional}</span>
-                    </label>
-                    <input
-                      type="password"
-                      dir="ltr"
-                      value={clientSecret}
-                      onChange={(e) => setClientSecret(e.target.value)}
-                      placeholder="GOCSPX-..."
-                      className="w-full rounded-xl border border-black/15 bg-surface-elevated px-3 py-2 font-mono text-xs text-ink focus:border-accent focus:outline-none dark:border-white/15"
-                    />
                   </div>
                 </div>
               </>
@@ -661,7 +771,11 @@ export const OnboardingWizard: React.FC = () => {
                 ) : (
                   <CheckCircle2 className="h-3.5 w-3.5" />
                 )}
-                <span>{choice === 'gemini_oauth' ? o.signInGoogleBtn : o.verifyAndContinue}</span>
+                <span>
+                  {choice === 'google' && googleMode !== 'apikey'
+                    ? o.signInGoogleBtn
+                    : o.verifyAndContinue}
+                </span>
               </button>
             </div>
           </>

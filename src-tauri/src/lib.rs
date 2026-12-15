@@ -11,6 +11,7 @@ mod window_utils;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -48,11 +49,13 @@ fn resolve_companion_dist_dir(app: &tauri::App) -> PathBuf {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // Second launch detected — check if triggered by StudyLensCapture.exe (Pen button) or normal app launch
+            // Second launch detected — check if triggered by SunSyncCapture.exe (Pen button) or normal app launch
             if args.iter().any(|a| a == "--capture") {
                 let _ = app.emit("hotkey-capture-triggered", ());
             } else if args.iter().any(|a| a == "--capture-full") {
                 let _ = app.emit("tray-capture-full", ());
+            } else if args.iter().any(|a| a == "--minimized") {
+                // Ignore duplicate autostart/minimized launches
             } else {
                 // App shortcut launched while already running: bring to screen & start a fresh New Chat
                 let _ = commands::show_main_panel(app.clone());
@@ -72,7 +75,7 @@ pub fn run() {
                 .unwrap_or_else(|_| PathBuf::from("."));
             let (data_dir, is_portable) = db::resolve_data_dir(default_data_dir);
             let database = Arc::new(
-                Database::open(&data_dir).expect("Failed to initialize StudyLens SQLite database"),
+                Database::open(&data_dir).expect("Failed to initialize SunSync SQLite database"),
             );
 
             // Enable auto-start on first run (non-portable installs), unless user disabled it
@@ -104,6 +107,8 @@ pub fn run() {
                 companion_dist_dir: companion_dist_dir.clone(),
                 http_client,
                 pending_capture: Mutex::new(None),
+                capture_in_progress: AtomicBool::new(false),
+                oauth_refresh_lock: tokio::sync::Mutex::new(()),
                 stream_cancels: Mutex::new(HashMap::new()),
                 companion: companion_runtime.clone(),
             };
@@ -132,27 +137,34 @@ pub fn run() {
                 }
                 let _ = main_win.set_always_on_top(true);
 
-                // If launched with --minimized (autostart) or --capture (pen button), keep main panel hidden initially
+                // If launched with --minimized (autostart) or --capture/--capture-full (pen button), keep main panel hidden initially
                 let launched_minimized = std::env::args().any(|a| a == "--minimized");
                 let launched_for_capture = std::env::args().any(|a| a == "--capture");
-                if launched_minimized || launched_for_capture {
+                let launched_for_full = std::env::args().any(|a| a == "--capture-full");
+                if launched_minimized || launched_for_capture || launched_for_full {
                     let _ = main_win.hide();
-                    if launched_for_capture {
+                    if launched_for_capture || launched_for_full {
                         let handle = app.handle().clone();
+                        let event_name = if launched_for_full {
+                            "tray-capture-full"
+                        } else {
+                            "hotkey-capture-triggered"
+                        };
                         tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(std::time::Duration::from_millis(550)).await;
-                            let _ = handle.emit("hotkey-capture-triggered", ());
+                            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                            let _ = handle.emit(event_name, ());
                         });
                     }
                 } else {
                     let _ = main_win.show();
                 }
 
-                // Persist user's custom position & size whenever moved/resized; hide to tray on close
+                // Debounce persisting custom position & size (400ms on background thread — zero UI drag stutter!)
                 let win_clone = main_win.clone();
                 let db_bounds = database.clone();
                 let last_saved: Arc<Mutex<Option<window_utils::SavedWindowBounds>>> =
                     Arc::new(Mutex::new(saved_bounds));
+                let bounds_seq = Arc::new(AtomicU64::new(0));
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
@@ -163,9 +175,21 @@ pub fn run() {
                             let mut guard = last_saved.lock().unwrap_or_else(|e| e.into_inner());
                             if *guard != Some(bounds) {
                                 *guard = Some(bounds);
-                                if let Ok(json) = serde_json::to_string(&bounds) {
-                                    let _ = db_bounds.set_setting("panel_bounds", &json);
-                                }
+                                drop(guard);
+                                let seq = bounds_seq.fetch_add(1, Ordering::SeqCst) + 1;
+                                let seq_ref = bounds_seq.clone();
+                                let db_ref = db_bounds.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                                    if seq_ref.load(Ordering::SeqCst) == seq {
+                                        if let Ok(json) = serde_json::to_string(&bounds) {
+                                            let _ = tokio::task::spawn_blocking(move || {
+                                                let _ = db_ref.set_setting("panel_bounds", &json);
+                                            })
+                                            .await;
+                                        }
+                                    }
+                                });
                             }
                         }
                     }
@@ -333,6 +357,7 @@ pub fn run() {
             commands::google_oauth_sign_in,
             commands::google_oauth_status,
             commands::google_oauth_sign_out,
+            commands::openrouter_oauth_sign_in,
             commands::ai_proxy_request,
             commands::ai_proxy_stream,
             commands::ai_proxy_cancel,
@@ -359,5 +384,5 @@ pub fn run() {
             commands::reveal_capture_helper,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running StudyLens AI");
+        .expect("error while running SunSync");
 }

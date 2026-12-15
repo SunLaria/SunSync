@@ -108,12 +108,14 @@ function dedupeAndRank(providerId: ProviderId, raw: ModelOption[], maxCount = 15
   return attachPriorityBadges(unique.slice(0, maxCount));
 }
 
-async function fetchOpenAIModels(): Promise<ModelOption[]> {
+async function fetchOpenAIModels(signal?: AbortSignal): Promise<ModelOption[]> {
   try {
     const res = await transportRequest({
       method: 'GET',
       url: 'https://api.openai.com/v1/models',
       headers: { Authorization: 'Bearer {{SECRET:openai_api_key}}' },
+      timeoutMs: 6000,
+      signal,
     });
     if (res.status < 200 || res.status >= 300) return [];
     const data = JSON.parse(res.body);
@@ -159,7 +161,7 @@ async function fetchOpenAIModels(): Promise<ModelOption[]> {
   }
 }
 
-async function fetchAnthropicModels(): Promise<ModelOption[]> {
+async function fetchAnthropicModels(signal?: AbortSignal): Promise<ModelOption[]> {
   try {
     const res = await transportRequest({
       method: 'GET',
@@ -168,6 +170,8 @@ async function fetchAnthropicModels(): Promise<ModelOption[]> {
         'x-api-key': '{{SECRET:anthropic_api_key}}',
         'anthropic-version': '2023-06-01',
       },
+      timeoutMs: 6000,
+      signal,
     });
     if (res.status < 200 || res.status >= 300) return [];
     const data = JSON.parse(res.body);
@@ -193,12 +197,14 @@ async function fetchAnthropicModels(): Promise<ModelOption[]> {
   }
 }
 
-async function fetchDeepSeekModels(): Promise<ModelOption[]> {
+async function fetchDeepSeekModels(signal?: AbortSignal): Promise<ModelOption[]> {
   try {
     const res = await transportRequest({
       method: 'GET',
       url: 'https://api.deepseek.com/models',
       headers: { Authorization: 'Bearer {{SECRET:deepseek_api_key}}' },
+      timeoutMs: 6000,
+      signal,
     });
     if (res.status < 200 || res.status >= 300) return [];
     const data = JSON.parse(res.body);
@@ -216,19 +222,24 @@ async function fetchDeepSeekModels(): Promise<ModelOption[]> {
   }
 }
 
-async function fetchOpenRouterModels(): Promise<ModelOption[]> {
+async function fetchOpenRouterModels(signal?: AbortSignal): Promise<ModelOption[]> {
   try {
     const res = await transportRequest({
       method: 'GET',
       url: 'https://openrouter.ai/api/v1/models',
       headers: {},
+      timeoutMs: 6000,
+      signal,
     });
     if (res.status < 200 || res.status >= 300) return [];
     const data = JSON.parse(res.body);
-    const items: Array<{ id?: string; name?: string; architecture?: { modality?: string } }> =
-      data?.data ?? [];
-    // Curate flagship non-live models from top families
-    const wantedPrefixes = ['google/gemini-', 'anthropic/claude-', 'openai/gpt-', 'openai/o3', 'deepseek/deepseek-'];
+    const items: Array<{
+      id?: string;
+      name?: string;
+      architecture?: { modality?: string };
+      pricing?: { prompt?: string };
+    }> = data?.data ?? [];
+
     const excluded = [
       'live',
       'audio',
@@ -241,33 +252,71 @@ async function fetchOpenRouterModels(): Promise<ModelOption[]> {
       'nano',
       'banana',
     ];
-    const filtered = items
+
+    const isClean = (id: string, name: string) =>
+      !excluded.some((e) => id.includes(e) || name.includes(e));
+
+    // 1. Always keep Free Auto Router + live Free Vision models at the TOP so 1-Click Google users ($0 balance) work immediately!
+    const freeRouter: ModelOption = {
+      id: 'openrouter/free',
+      label: 'OpenRouter Free Auto (Vision)',
+      supportsVision: true,
+    };
+
+    const freeVisionModels: ModelOption[] = items
       .filter((m) => {
         const id = (m.id || '').toLowerCase();
         const name = (m.name || '').toLowerCase();
-        if (!wantedPrefixes.some((p) => id.startsWith(p))) return false;
-        if (excluded.some((e) => id.includes(e) || name.includes(e))) return false;
-        return true;
+        const isFree = id.endsWith(':free') || m.pricing?.prompt === '0';
+        const hasVision = (m.architecture?.modality || '').includes('image');
+        return isFree && hasVision && id !== 'openrouter/free' && isClean(id, name);
       })
-      .slice(0, 14)
+      .slice(0, 6)
+      .map((m) => ({
+        id: m.id!,
+        label: m.name || m.id!,
+        supportsVision: true,
+      }));
+
+    // 2. Append flagship multi-provider paid models below the free tier
+    const wantedPrefixes = ['google/gemini-', 'anthropic/claude-', 'openai/gpt-', 'openai/o3', 'deepseek/deepseek-'];
+    const flagshipModels: ModelOption[] = items
+      .filter((m) => {
+        const id = (m.id || '').toLowerCase();
+        const name = (m.name || '').toLowerCase();
+        if (id.endsWith(':free')) return false;
+        if (!wantedPrefixes.some((p) => id.startsWith(p))) return false;
+        return isClean(id, name);
+      })
+      .slice(0, 8)
       .map((m) => ({
         id: m.id!,
         label: m.name || m.id!,
         supportsVision: (m.architecture?.modality || '').includes('image'),
       }));
-    return attachPriorityBadges(filtered);
+
+    const seen = new Set<string>();
+    const combined: ModelOption[] = [];
+    for (const m of [freeRouter, ...freeVisionModels, ...flagshipModels]) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      combined.push(m);
+    }
+    return attachPriorityBadges(combined);
   } catch {
     return [];
   }
 }
 
-async function fetchLMStudioModels(baseUrl: string): Promise<ModelOption[]> {
+async function fetchLMStudioModels(baseUrl: string, signal?: AbortSignal): Promise<ModelOption[]> {
   try {
     const clean = baseUrl.replace(/\/+$/, '');
     const res = await transportRequest({
       method: 'GET',
       url: `${clean}/v1/models`,
       headers: {},
+      timeoutMs: 4500,
+      signal,
     });
     if (res.status < 200 || res.status >= 300) return [];
     const data = JSON.parse(res.body);
@@ -313,22 +362,22 @@ export async function discoverModelsForProvider(
     }
     case 'openai': {
       if (!(await tauriApi.hasSecret('openai_api_key'))) return [];
-      return fetchOpenAIModels();
+      return fetchOpenAIModels(signal);
     }
     case 'anthropic': {
       if (!(await tauriApi.hasSecret('anthropic_api_key'))) return [];
-      return fetchAnthropicModels();
+      return fetchAnthropicModels(signal);
     }
     case 'deepseek': {
       if (!(await tauriApi.hasSecret('deepseek_api_key'))) return [];
-      return fetchDeepSeekModels();
+      return fetchDeepSeekModels(signal);
     }
     case 'openrouter': {
       if (!(await tauriApi.hasSecret('openrouter_api_key'))) return [];
-      return fetchOpenRouterModels();
+      return fetchOpenRouterModels(signal);
     }
     case 'ollama': {
-      const names = await fetchOllamaModels(settings.ollamaBaseUrl);
+      const names = await fetchOllamaModels(settings.ollamaBaseUrl, signal);
       return dedupeAndRank(
         'ollama',
         names.map((n) => ({
@@ -340,7 +389,7 @@ export async function discoverModelsForProvider(
       );
     }
     case 'lmstudio': {
-      return fetchLMStudioModels(settings.lmStudioBaseUrl);
+      return fetchLMStudioModels(settings.lmStudioBaseUrl, signal);
     }
   }
 }

@@ -454,10 +454,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   moveRoutedMessagesToNewChat: async () => {
     const notice = get().routingNotice;
     if (!notice || notice.messageIds.length === 0) return;
+    const isEn = get().settings.language === 'en';
     const conv = await tauriApi.dbMoveMessagesToNewChat(
       notice.messageIds,
-      'שיחה חדשה',
-      'כללי'
+      isEn ? 'New Chat' : 'שיחה חדשה',
+      isEn ? 'General' : 'כללי'
     );
     const [conversations, messages] = await Promise.all([
       tauriApi.dbListConversations(100),
@@ -569,6 +570,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       createdAt: nowTs + 1,
     };
 
+    const abortController = new AbortController();
+
     set({
       streamError: null,
       fallbackNotice: null,
@@ -576,6 +579,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       messages: [...baseMessages, optimisticUser, optimisticAssistant],
       isStreaming: true,
       streamingMessageId: tempAssistantId,
+      abortController,
     });
 
     // 1. Resolve target conversation IMMEDIATELY (0ms pre-routing delay! Topic routing runs AFTER completion!)
@@ -589,6 +593,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         settings.language === 'en' ? 'General' : 'כללי',
         ''
       );
+      if (abortController.signal.aborted) return;
       conversationId = created.id;
       historyMessages = [];
     } else {
@@ -596,6 +601,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         conversationId === get().activeConversationId
           ? baseMessages
           : await tauriApi.dbGetMessages(conversationId);
+      if (abortController.signal.aborted) return;
     }
 
     // 2. Persist user message
@@ -605,6 +611,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       content: displayContent,
       attachments,
     });
+    if (abortController.signal.aborted) return;
 
     // 3. Create placeholder assistant message in DB & UI
     const assistantMsg = await tauriApi.dbAddMessage({
@@ -614,10 +621,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       modelUsed: model,
       providerUsed: settings.activeProvider,
     });
+    if (abortController.signal.aborted) return;
 
     const updatedMessages = [...historyMessages, userMsg, assistantMsg];
     const conversations = await tauriApi.dbListConversations(100);
-    const abortController = new AbortController();
+    if (abortController.signal.aborted) return;
 
     set({
       conversations,
@@ -674,6 +682,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           messages: contextWindow,
           signal: abortController.signal,
           onModelFallback: (fromModel, toModel) => {
+            accumulated = '';
+            pendingDelta = '';
             set({
               fallbackNotice:
                 settings.language === 'he'
@@ -912,6 +922,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           })),
           signal: abortController.signal,
           onModelFallback: (fromModel, toModel) => {
+            accumulated = '';
+            pendingDelta = '';
             set({
               fallbackNotice:
                 settings.language === 'he'

@@ -72,6 +72,7 @@ impl Database {
         let db_path = data_dir.join("studylens.db");
         let conn = Connection::open(&db_path)
             .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
 
         conn.execute_batch(
             "
@@ -385,6 +386,9 @@ impl Database {
         new_title: &str,
         new_topic: &str,
     ) -> Result<ConversationRecord, String> {
+        if message_ids.is_empty() {
+            return Err("No message IDs provided to move".to_string());
+        }
         let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let now = Utc::now().timestamp_millis();
@@ -397,12 +401,19 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
 
+        let mut moved_count: usize = 0;
         for mid in message_ids {
-            tx.execute(
-                "UPDATE messages SET conversation_id = ?1 WHERE id = ?2",
-                params![new_id, mid],
-            )
-            .map_err(|e| e.to_string())?;
+            let changed = tx
+                .execute(
+                    "UPDATE messages SET conversation_id = ?1 WHERE id = ?2",
+                    params![new_id, mid],
+                )
+                .map_err(|e| e.to_string())?;
+            moved_count += changed;
+        }
+
+        if moved_count == 0 {
+            return Err("None of the specified messages were found".to_string());
         }
 
         tx.commit().map_err(|e| e.to_string())?;
@@ -414,7 +425,7 @@ impl Database {
             summary: String::new(),
             created_at: now,
             updated_at: now,
-            message_count: message_ids.len() as i64,
+            message_count: moved_count as i64,
         })
     }
 

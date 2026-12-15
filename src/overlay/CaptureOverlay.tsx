@@ -276,13 +276,18 @@ export const CaptureOverlay: React.FC = () => {
         : openPcWhenCompanion;
 
     setMenuVisible(false);
-    await tauriApi.completeRegionCapture({
-      region: normalizedRegion,
-      prompt: action.isCustom ? null : action.prompt,
-      actionLabel: action.label,
-      customMode: Boolean(action.isCustom),
-      openPcPanel: shouldOpenPc,
-    });
+    try {
+      await tauriApi.completeRegionCapture({
+        region: normalizedRegion,
+        prompt: action.isCustom ? null : action.prompt,
+        actionLabel: action.label,
+        customMode: Boolean(action.isCustom),
+        openPcPanel: shouldOpenPc,
+      });
+    } catch (err) {
+      console.error('Region capture completion failed:', err);
+      tauriApi.cancelRegionCapture().catch(() => {});
+    }
   };
 
   const t = STRINGS[language];

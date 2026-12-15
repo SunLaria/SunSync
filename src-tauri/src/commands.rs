@@ -1,5 +1,6 @@
 use image::DynamicImage;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
@@ -51,10 +52,13 @@ pub fn get_app_runtime_info(state: State<'_, AppState>) -> AppRuntimeInfo {
 
 #[tauri::command]
 pub fn show_main_panel(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("main") {
-        window_utils::force_show_above_fullscreen(&win);
-        let _ = app.emit("panel-animate-open", ());
-    }
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_clone.get_webview_window("main") {
+            window_utils::force_show_above_fullscreen(&win);
+            let _ = app_clone.emit("panel-animate-open", ());
+        }
+    });
     Ok(())
 }
 
@@ -77,7 +81,7 @@ pub fn minimize_main_panel(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn toggle_main_panel(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
-        if win.is_visible().unwrap_or(false) {
+        if win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false) {
             let _ = app.emit("panel-request-close", ());
         } else {
             show_main_panel(app)?;
@@ -147,7 +151,15 @@ pub fn start_resize_window(app: AppHandle, direction: String) -> Result<(), Stri
 // Screen Capture Engine (Region Select + Full Virtual Screen)
 // ============================================================================
 
-/// Hides the assistant panel, waits cleanly for Windows DWM to remove the window & drop shadow,
+/// RAII guard that resets `capture_in_progress` even on early error returns.
+struct CaptureGuard<'a>(&'a std::sync::atomic::AtomicBool);
+impl Drop for CaptureGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Hides the assistant panel (and any open overlay), waits cleanly for Windows DWM to remove the window & drop shadow,
 /// and opens the frameless multi-monitor Region Select overlay (either Frozen or Live mode).
 #[tauri::command]
 pub async fn start_region_capture(
@@ -155,6 +167,18 @@ pub async fn start_region_capture(
     state: State<'_, AppState>,
     freeze: Option<bool>,
 ) -> Result<(), String> {
+    if state
+        .capture_in_progress
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
+    let _capture_guard = CaptureGuard(&state.capture_in_progress);
+
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.hide();
+    }
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.hide();
     }
@@ -175,25 +199,14 @@ pub async fn start_region_capture(
     tokio::time::sleep(Duration::from_millis(240)).await;
 
     let (bounds, payload) = if should_freeze {
-        let captured = tokio::task::spawn_blocking(capture::capture_virtual_screen)
-            .await
-            .map_err(|e| format!("Capture thread panicked: {e}"))??;
-
-        let payload: CaptureSessionPayload = tokio::task::spawn_blocking({
-            let preview_img = captured.image.clone();
-            let bounds = captured.bounds;
-            let monitors = captured.monitors.clone();
-            move || {
-                let tmp = capture::CapturedVirtualScreen {
-                    image: preview_img,
-                    bounds,
-                    monitors,
-                };
-                capture::build_overlay_preview(&tmp)
-            }
+        // Capture & build overlay preview in ONE blocking task (avoids redundant 132MB RGBA clone)
+        let (captured, payload) = tokio::task::spawn_blocking(|| {
+            let captured = capture::capture_virtual_screen()?;
+            let payload = capture::build_overlay_preview(&captured)?;
+            Ok::<_, String>((captured, payload))
         })
         .await
-        .map_err(|e| format!("Preview thread error: {e}"))??;
+        .map_err(|e| format!("Capture thread panicked: {e}"))??;
 
         let bounds = captured.bounds;
         {
@@ -221,9 +234,27 @@ pub async fn start_region_capture(
         (bounds, payload)
     };
 
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        window_utils::position_overlay_on_virtual_screen(&overlay, bounds, should_freeze)?;
-        let _ = overlay.emit("capture-session-ready", payload);
+    if app.get_webview_window("overlay").is_some() {
+        let app_clone = app.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+        let _ = app.run_on_main_thread(move || {
+            let res = if let Some(overlay) = app_clone.get_webview_window("overlay") {
+                let r = window_utils::position_overlay_on_virtual_screen(
+                    &overlay,
+                    bounds,
+                    should_freeze,
+                );
+                if r.is_ok() {
+                    let _ = overlay.emit("capture-session-ready", payload);
+                }
+                r
+            } else {
+                Err("Overlay window not initialized".to_string())
+            };
+            let _ = tx.send(res);
+        });
+        rx.await
+            .map_err(|_| "Overlay main-thread dispatch failed".to_string())??;
     } else {
         return Err("Overlay window not initialized".to_string());
     }
@@ -235,8 +266,21 @@ pub async fn start_region_capture(
 #[tauri::command]
 pub async fn capture_full_virtual_screen(
     app: AppHandle,
+    state: State<'_, AppState>,
     open_pc_panel: bool,
 ) -> Result<ProcessedScreenshot, String> {
+    if state
+        .capture_in_progress
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Capture already in progress".to_string());
+    }
+    let _capture_guard = CaptureGuard(&state.capture_in_progress);
+
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.hide();
+    }
     if let Some(main_win) = app.get_webview_window("main") {
         let _ = main_win.hide();
     }
@@ -376,6 +420,21 @@ pub fn google_oauth_status() -> GoogleAuthStatus {
 #[tauri::command]
 pub fn google_oauth_sign_out() -> Result<(), String> {
     oauth::sign_out_google()
+}
+
+#[tauri::command]
+pub async fn openrouter_oauth_sign_in(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let app_clone = app.clone();
+    oauth::start_openrouter_oauth_flow(&state.http_client, move |url| {
+        app_clone
+            .opener()
+            .open_url(url, None::<&str>)
+            .map_err(|e| format!("Failed to open system browser: {e}"))
+    })
+    .await
 }
 
 // ============================================================================
@@ -608,19 +667,38 @@ pub fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), String
 }
 
 #[tauri::command]
-pub fn register_capture_hotkey(app: AppHandle, shortcut: String) -> Result<(), String> {
+pub fn register_capture_hotkey(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    shortcut: String,
+) -> Result<(), String> {
     let gs = app.global_shortcut();
+    let prev_shortcut = state
+        .db
+        .get_setting("hotkey")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     let _ = gs.unregister_all();
     let shortcut_str = shortcut.trim().to_string();
     if shortcut_str.is_empty() {
         return Ok(());
     }
-    gs.on_shortcut(shortcut_str.as_str(), move |app_handle, _sc, event| {
+    if let Err(e) = gs.on_shortcut(shortcut_str.as_str(), move |app_handle, _sc, event| {
         if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
             let _ = app_handle.emit("hotkey-capture-triggered", ());
         }
-    })
-    .map_err(|e| format!("Failed to register global shortcut '{shortcut_str}': {e}"))?;
+    }) {
+        // Restore previously working shortcut so an invalid shortcut never leaves the user without one
+        if !prev_shortcut.trim().is_empty() && prev_shortcut != shortcut_str {
+            let _ = gs.on_shortcut(prev_shortcut.as_str(), move |app_handle, _sc, event| {
+                if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                    let _ = app_handle.emit("hotkey-capture-triggered", ());
+                }
+            });
+        }
+        return Err(format!("Failed to register global shortcut '{shortcut_str}': {e}"));
+    }
     Ok(())
 }
 

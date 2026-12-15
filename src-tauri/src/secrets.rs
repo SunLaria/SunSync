@@ -17,16 +17,28 @@ pub fn validate_key(key: &str) -> Result<(), String> {
     Ok(())
 }
 
+const PROXY_ALLOWED_SECRET_KEYS: &[&str] = &[
+    "gemini_api_key",
+    "openai_api_key",
+    "anthropic_api_key",
+    "openrouter_api_key",
+    "deepseek_api_key",
+];
+
 pub fn set_secret(key: &str, value: &str) -> Result<(), String> {
     validate_key(key)?;
-    let entry = Entry::new(SERVICE_NAME, key).map_err(|e| format!("Keyring init failed: {e}"))?;
     if value.trim().is_empty() {
-        let _ = entry.delete_credential();
-        return Ok(());
+        return delete_secret(key);
     }
+    let entry = Entry::new(SERVICE_NAME, key).map_err(|e| format!("Keyring init failed: {e}"))?;
     entry
         .set_password(value)
-        .map_err(|e| format!("Failed to store secret '{key}': {e}"))
+        .map_err(|e| format!("Failed to store secret '{key}': {e}"))?;
+    // Clean up any legacy pre-rebrand entry so it can never resurrect later
+    if let Ok(legacy) = Entry::new(LEGACY_SERVICE_NAME, key) {
+        let _ = legacy.delete_credential();
+    }
+    Ok(())
 }
 
 pub fn get_secret(key: &str) -> Result<Option<String>, String> {
@@ -64,19 +76,28 @@ pub fn has_secret(key: &str) -> bool {
 }
 
 /// Replaces `{{SECRET:key_name}}` placeholders inside strings (e.g., HTTP headers or URLs)
-/// right inside Rust so raw credentials don't need to be persisted in frontend state.
+/// right inside Rust in a single forward pass with an explicit API-key allowlist so raw
+/// credentials never leak to frontend state and OAuth refresh/client secrets cannot be exfiltrated.
 pub fn resolve_secret_placeholders(input: &str) -> Result<String, String> {
-    let mut output = input.to_string();
-    while let Some(start) = output.find("{{SECRET:") {
-        let rest = &output[start + 9..];
-        let Some(end) = rest.find("}}") else {
-            break;
+    let mut output = String::with_capacity(input.len());
+    let mut cursor = 0;
+    while let Some(rel_start) = input[cursor..].find("{{SECRET:") {
+        let start = cursor + rel_start;
+        output.push_str(&input[cursor..start]);
+        let key_start = start + 9;
+        let Some(rel_end) = input[key_start..].find("}}") else {
+            output.push_str(&input[start..]);
+            return Ok(output);
         };
-        let key = &rest[..end];
+        let key = &input[key_start..key_start + rel_end];
+        if !PROXY_ALLOWED_SECRET_KEYS.contains(&key) {
+            return Err(format!("Secret key '{key}' is not permitted in AI proxy requests"));
+        }
         let secret_val = get_secret(key)?
             .ok_or_else(|| format!("Missing credential '{key}' in Windows Credential Manager"))?;
-        let placeholder = format!("{{{{SECRET:{key}}}}}");
-        output = output.replacen(&placeholder, &secret_val, 1);
+        output.push_str(&secret_val);
+        cursor = key_start + rel_end + 2;
     }
+    output.push_str(&input[cursor..]);
     Ok(output)
 }

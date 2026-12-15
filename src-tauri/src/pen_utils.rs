@@ -139,8 +139,9 @@ pub fn detect_pen_hardware(app: &AppHandle) -> PenHardwareInfo {
 }
 
 #[cfg(target_os = "windows")]
-fn ps_escape(s: &str) -> String {
-    s.replace('\'', "''")
+fn strip_verbatim_prefix(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy().to_string();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
 #[cfg(target_os = "windows")]
@@ -172,39 +173,31 @@ pub fn setup_windows_pen_capture_action(
         None => (main_exe.clone(), "--capture".to_string()),
     };
 
-    let working_dir = target_exe
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."))
-        .to_string_lossy()
-        .to_string();
-    let target_str = target_exe.to_string_lossy().to_string();
-    let icon_str = main_exe.to_string_lossy().to_string();
+    let working_dir = strip_verbatim_prefix(
+        target_exe
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new(".")),
+    );
+    let target_str = strip_verbatim_prefix(&target_exe);
+    let icon_str = strip_verbatim_prefix(&main_exe);
 
     let shortcut_buf = start_menu_shortcut_path()
         .ok_or_else(|| "Could not locate Windows Start Menu Programs directory".to_string())?;
-    let shortcut_str = shortcut_buf.to_string_lossy().to_string();
+    let shortcut_str = strip_verbatim_prefix(&shortcut_buf);
 
-    // Create Start Menu shortcut (.lnk) so "SunSync Capture" appears directly in Windows Pen Settings
-    // AND register App Paths so Windows indexes SunSyncCapture.exe cleanly
-    let ps_script = format!(
-        r#"$ws = New-Object -ComObject WScript.Shell;
-$lnk = $ws.CreateShortcut('{shortcut}');
-$lnk.TargetPath = '{target}';
-$lnk.Arguments = '{args}';
-$lnk.WorkingDirectory = '{workdir}';
-$lnk.IconLocation = '{icon},0';
+    // Pass all paths via environment variables (immune to PowerShell quote/Unicode escaping bugs)
+    let ps_script = r#"$ws = New-Object -ComObject WScript.Shell;
+$lnk = $ws.CreateShortcut($env:SUNSYNC_SHORTCUT);
+$lnk.TargetPath = $env:SUNSYNC_TARGET;
+$lnk.Arguments = $env:SUNSYNC_ARGS;
+$lnk.WorkingDirectory = $env:SUNSYNC_WORKDIR;
+$lnk.IconLocation = "$($env:SUNSYNC_ICON),0";
 $lnk.Description = 'SunSync - Instant Region Screen Capture';
 $lnk.Save();
 $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\SunSyncCapture.exe';
-if (-not (Test-Path $regPath)) {{ New-Item -Path $regPath -Force | Out-Null }};
-Set-ItemProperty -Path $regPath -Name '(Default)' -Value '{target}';
-Set-ItemProperty -Path $regPath -Name 'Path' -Value '{workdir}';"#,
-        shortcut = ps_escape(&shortcut_str),
-        target = ps_escape(&target_str),
-        args = ps_escape(&arguments),
-        workdir = ps_escape(&working_dir),
-        icon = ps_escape(&icon_str),
-    );
+if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null };
+Set-ItemProperty -Path $regPath -Name '(Default)' -Value $env:SUNSYNC_TARGET;
+Set-ItemProperty -Path $regPath -Name 'Path' -Value $env:SUNSYNC_WORKDIR;"#;
 
     let output = std::process::Command::new("powershell")
         .args([
@@ -213,8 +206,13 @@ Set-ItemProperty -Path $regPath -Name 'Path' -Value '{workdir}';"#,
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            &ps_script,
+            ps_script,
         ])
+        .env("SUNSYNC_SHORTCUT", &shortcut_str)
+        .env("SUNSYNC_TARGET", &target_str)
+        .env("SUNSYNC_ARGS", &arguments)
+        .env("SUNSYNC_WORKDIR", &working_dir)
+        .env("SUNSYNC_ICON", &icon_str)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Failed creating Windows Pen shortcut: {e}"))?;
@@ -248,9 +246,9 @@ pub fn reveal_capture_helper_in_explorer(app: &AppHandle) -> Result<(), String> 
     let target = resolve_capture_helper_path(app)
         .or_else(|| std::env::current_exe().ok())
         .ok_or_else(|| "Could not find SunSyncCapture.exe".to_string())?;
-    let arg = format!("/select,{}", target.to_string_lossy());
+    let clean = strip_verbatim_prefix(&target);
     std::process::Command::new("explorer")
-        .arg(arg)
+        .raw_arg(format!("/select,\"{clean}\""))
         .spawn()
         .map_err(|e| format!("Failed to open Explorer: {e}"))?;
     Ok(())

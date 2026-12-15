@@ -41,6 +41,29 @@ pub struct StreamChunkEvent {
     pub error: Option<String>,
 }
 
+fn validate_proxy_url(raw_url: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(raw_url).map_err(|e| format!("Invalid URL: {e}"))?;
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" => {
+            let host = parsed.host_str().unwrap_or_default().to_ascii_lowercase();
+            let is_local = host == "localhost"
+                || host == "127.0.0.1"
+                || host == "::1"
+                || host == "[::1]"
+                || host.starts_with("192.168.")
+                || host.starts_with("10.")
+                || host.starts_with("172.");
+            if is_local {
+                Ok(())
+            } else {
+                Err("Plain HTTP is only allowed for local/LAN AI servers (use HTTPS for remote APIs)".to_string())
+            }
+        }
+        other => Err(format!("Unsupported URL scheme '{other}'")),
+    }
+}
+
 async fn resolve_placeholders(
     state: &AppState,
     input: &str,
@@ -49,7 +72,7 @@ async fn resolve_placeholders(
     let mut out = secrets::resolve_secret_placeholders(input)?;
     if out.contains("{{GOOGLE_OAUTH_TOKEN}}") {
         let cid = google_client_id.unwrap_or_default();
-        let token = oauth::get_valid_google_access_token(&state.http_client, cid).await?;
+        let token = oauth::get_valid_google_access_token(&state.http_client, cid, &state.oauth_refresh_lock).await?;
         out = out.replace("{{GOOGLE_OAUTH_TOKEN}}", &token);
     }
     Ok(out)
@@ -61,6 +84,7 @@ async fn build_request(
 ) -> Result<reqwest::RequestBuilder, String> {
     let resolved_url =
         resolve_placeholders(state, &req.url, req.google_oauth_client_id.as_deref()).await?;
+    validate_proxy_url(&resolved_url)?;
 
     let method = reqwest::Method::from_str(&req.method.to_uppercase())
         .map_err(|e| format!("Invalid HTTP method: {e}"))?;
@@ -119,27 +143,72 @@ pub async fn execute_streaming_request(
         cancels.insert(request_id.clone(), cancel_tx);
     }
 
-    let resp = match builder.send().await {
-        Ok(r) => r,
-        Err(e) => {
+    let ttfb_timeout = std::time::Duration::from_millis(req.timeout_ms.unwrap_or(90_000));
+    let resp = tokio::select! {
+        _ = &mut cancel_rx => {
             cleanup_cancel(state, &request_id);
-            let _ = app.emit(
-                "ai-stream-chunk",
-                StreamChunkEvent {
-                    request_id,
-                    chunk: None,
-                    done: true,
-                    status: None,
-                    error: Some(format!("Network error: {e}")),
-                },
-            );
-            return Err(format!("Network error: {e}"));
+            let _ = app.emit("ai-stream-chunk", StreamChunkEvent {
+                request_id,
+                chunk: None,
+                done: true,
+                status: None,
+                error: Some("CANCELLED".to_string()),
+            });
+            return Ok(());
+        }
+        res = tokio::time::timeout(ttfb_timeout, builder.send()) => {
+            match res {
+                Ok(Ok(r)) => r,
+                Ok(Err(e)) => {
+                    cleanup_cancel(state, &request_id);
+                    let _ = app.emit(
+                        "ai-stream-chunk",
+                        StreamChunkEvent {
+                            request_id,
+                            chunk: None,
+                            done: true,
+                            status: None,
+                            error: Some(format!("Network error: {e}")),
+                        },
+                    );
+                    return Err(format!("Network error: {e}"));
+                }
+                Err(_) => {
+                    cleanup_cancel(state, &request_id);
+                    let _ = app.emit(
+                        "ai-stream-chunk",
+                        StreamChunkEvent {
+                            request_id,
+                            chunk: None,
+                            done: true,
+                            status: None,
+                            error: Some("TIMEOUT: AI provider took too long to respond".to_string()),
+                        },
+                    );
+                    return Ok(());
+                }
+            }
         }
     };
 
     let status = resp.status().as_u16();
     if !resp.status().is_success() {
-        let err_body = resp.text().await.unwrap_or_default();
+        let err_body = tokio::select! {
+            _ = &mut cancel_rx => {
+                cleanup_cancel(state, &request_id);
+                let _ = app.emit("ai-stream-chunk", StreamChunkEvent {
+                    request_id,
+                    chunk: None,
+                    done: true,
+                    status: Some(status),
+                    error: Some("CANCELLED".to_string()),
+                });
+                return Ok(());
+            }
+            body = tokio::time::timeout(std::time::Duration::from_secs(10), resp.text()) => {
+                body.ok().and_then(|r| r.ok()).unwrap_or_default()
+            }
+        };
         cleanup_cancel(state, &request_id);
         let _ = app.emit(
             "ai-stream-chunk",
@@ -156,6 +225,7 @@ pub async fn execute_streaming_request(
 
     let mut stream = resp.bytes_stream();
     let mut pending_bytes: Vec<u8> = Vec::new();
+    let chunk_idle_timeout = std::time::Duration::from_secs(60);
 
     loop {
         tokio::select! {
@@ -169,37 +239,59 @@ pub async fn execute_streaming_request(
                 });
                 break;
             }
-            next = stream.next() => {
+            timed_next = tokio::time::timeout(chunk_idle_timeout, stream.next()) => {
+                let next = match timed_next {
+                    Ok(item) => item,
+                    Err(_) => {
+                        let _ = app.emit("ai-stream-chunk", StreamChunkEvent {
+                            request_id: request_id.clone(),
+                            chunk: None,
+                            done: true,
+                            status: Some(status),
+                            error: Some("TIMEOUT: Stream stalled".to_string()),
+                        });
+                        break;
+                    }
+                };
                 match next {
                     Some(Ok(bytes)) => {
                         pending_bytes.extend_from_slice(&bytes);
-                        // Decode valid UTF-8 prefix safely across multi-byte Hebrew/Emoji boundaries
-                        match std::str::from_utf8(&pending_bytes) {
-                            Ok(valid) => {
-                                let text = valid.to_string();
-                                pending_bytes.clear();
-                                let _ = app.emit("ai-stream-chunk", StreamChunkEvent {
-                                    request_id: request_id.clone(),
-                                    chunk: Some(text),
-                                    done: false,
-                                    status: Some(status),
-                                    error: None,
-                                });
-                            }
-                            Err(err) => {
-                                let valid_up_to = err.valid_up_to();
-                                if valid_up_to > 0 {
-                                    let text = String::from_utf8_lossy(&pending_bytes[..valid_up_to]).to_string();
-                                    pending_bytes.drain(..valid_up_to);
-                                    let _ = app.emit("ai-stream-chunk", StreamChunkEvent {
-                                        request_id: request_id.clone(),
-                                        chunk: Some(text),
-                                        done: false,
-                                        status: Some(status),
-                                        error: None,
-                                    });
+                        // Decode valid UTF-8 prefix safely across multi-byte Hebrew/Emoji boundaries,
+                        // and replace any truly invalid byte sequences so streaming can never freeze.
+                        let mut emitted = String::new();
+                        loop {
+                            match std::str::from_utf8(&pending_bytes) {
+                                Ok(valid) => {
+                                    emitted.push_str(valid);
+                                    pending_bytes.clear();
+                                    break;
+                                }
+                                Err(err) => {
+                                    let valid_up_to = err.valid_up_to();
+                                    if valid_up_to > 0 {
+                                        if let Ok(prefix) = std::str::from_utf8(&pending_bytes[..valid_up_to]) {
+                                            emitted.push_str(prefix);
+                                        }
+                                        pending_bytes.drain(..valid_up_to);
+                                    }
+                                    if let Some(invalid_len) = err.error_len() {
+                                        emitted.push('\u{FFFD}');
+                                        pending_bytes.drain(..invalid_len);
+                                    } else {
+                                        // Incomplete multi-byte character at tail: wait for next chunk
+                                        break;
+                                    }
                                 }
                             }
+                        }
+                        if !emitted.is_empty() {
+                            let _ = app.emit("ai-stream-chunk", StreamChunkEvent {
+                                request_id: request_id.clone(),
+                                chunk: Some(emitted),
+                                done: false,
+                                status: Some(status),
+                                error: None,
+                            });
                         }
                     }
                     Some(Err(e)) => {

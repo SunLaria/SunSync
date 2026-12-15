@@ -82,8 +82,11 @@ export const HistoryDrawer: React.FC = () => {
             : 'sunsync-glass-shell'
         }`}
       >
-        <div className="flex items-center justify-between border-b border-black/10 px-3.5 py-3 dark:border-white/10">
-          <span className="text-sm font-semibold text-ink">{t.history.title}</span>
+        <div
+          data-tauri-drag-region
+          className="flex select-none items-center justify-between border-b border-black/10 px-3.5 py-3 dark:border-white/10"
+        >
+          <span className="pointer-events-none text-sm font-semibold text-ink">{t.history.title}</span>
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -149,11 +152,12 @@ export const HistoryDrawer: React.FC = () => {
           ) : (
             grouped.map(([groupLabel, items]) => (
               <div key={groupLabel}>
-                <div className="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-semibold text-ink-muted">
-                  <Folder className="h-3 w-3 text-accent" />
-                  <span>{groupLabel}</span>
+                <div className="mb-1.5 flex items-center gap-1.5 px-1.5 text-[11px] font-semibold text-ink-secondary">
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-accent" />
+                  <span className="truncate">{groupLabel}</span>
+                  <span className="text-[10px] font-normal text-ink-muted">({items.length})</span>
                 </div>
-                <div className="space-y-1">
+                <div className="ms-3 space-y-1 border-s border-black/10 ps-2.5 dark:border-white/[0.12]">
                   {items.map((conv) => {
                     const active = conv.id === activeConversationId;
                     const isEditing = editingId === conv.id;

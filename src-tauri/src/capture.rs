@@ -198,13 +198,26 @@ pub fn get_virtual_screen_layout() -> Result<(VirtualScreenBounds, Vec<MonitorRe
     Ok((bounds, monitors_meta))
 }
 
-/// Builds the frozen backdrop payload for the Region Select overlay window.
+/// Builds the frozen backdrop payload for the Region Select overlay window
+/// without cloning the full uncompressed multi-monitor RGBA buffer.
 pub fn build_overlay_preview(captured: &CapturedVirtualScreen) -> Result<CaptureSessionPayload, String> {
-    let preview = compress_in_memory(
-        DynamicImage::ImageRgba8(captured.image.clone()),
-        2560,
-        78,
-    )?;
+    let (w, h) = captured.image.dimensions();
+    let max_dim: u32 = 2560;
+    let preview_dyn = if w > max_dim || h > max_dim {
+        let scale = (max_dim as f64 / w as f64).min(max_dim as f64 / h as f64);
+        let nw = ((w as f64 * scale).round() as u32).max(1);
+        let nh = ((h as f64 * scale).round() as u32).max(1);
+        let resized = image::imageops::resize(
+            &captured.image,
+            nw,
+            nh,
+            image::imageops::FilterType::Triangle,
+        );
+        DynamicImage::ImageRgba8(resized)
+    } else {
+        DynamicImage::ImageRgba8(captured.image.clone())
+    };
+    let preview = compress_in_memory(preview_dyn, max_dim, 78)?;
     Ok(CaptureSessionPayload {
         preview_base64: Some(preview.data_base64),
         preview_mime: Some(preview.mime_type),

@@ -135,6 +135,11 @@ export async function transportStream(
 
     const onAbort = () => {
       tauriApi.aiProxyCancel(requestId).catch(() => {});
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(new DOMException('Aborted', 'AbortError'));
+      }
     };
 
     if (req.signal) {
@@ -163,6 +168,15 @@ export async function transportStream(
         }
       })
       .then((unsub) => {
+        if (settled || req.signal?.aborted) {
+          unsub();
+          if (!settled) {
+            settled = true;
+            cleanup();
+            reject(new DOMException('Aborted', 'AbortError'));
+          }
+          return;
+        }
         unlisten = unsub;
         return tauriApi.aiProxyStream({
           requestId,

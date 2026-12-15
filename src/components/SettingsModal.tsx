@@ -94,8 +94,12 @@ export const SettingsModal: React.FC = () => {
   const [secretInput, setSecretInput] = useState('');
   const [hasKeyMap, setHasKeyMap] = useState<Record<string, boolean>>({});
   const [googleClientSecret, setGoogleClientSecret] = useState('');
+  const [googleAuthTab, setGoogleAuthTab] = useState<'apikey' | 'oauth'>('apikey');
   const [oauthLoading, setOauthLoading] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
+  const [orOAuthLoading, setOrOAuthLoading] = useState(false);
+  const [orOAuthError, setOrOAuthError] = useState<string | null>(null);
+  const [clipboardDetectedNotice, setClipboardDetectedNotice] = useState(false);
   const [testState, setTestState] = useState<{ loading: boolean; ok?: boolean; msg?: string }>({
     loading: false,
   });
@@ -134,6 +138,11 @@ export const SettingsModal: React.FC = () => {
       setPortDraft(String(settings.companionPort));
       setPinDraft(settings.companionPin);
       setPenSetupFeedback(null);
+      if (settings.activeProvider === 'gemini_oauth') {
+        setGoogleAuthTab('oauth');
+      } else if (settings.activeProvider === 'gemini_apikey') {
+        setGoogleAuthTab('apikey');
+      }
       refreshSecretStatus();
       tauriApi
         .detectPenHardware()
@@ -167,6 +176,25 @@ export const SettingsModal: React.FC = () => {
     setHasKeyMap(Object.fromEntries(entries));
   };
 
+  // Auto-detect a freshly copied Gemini API key (AIza...) when returning from Google AI Studio
+  useEffect(() => {
+    if (!settingsOpen || settings.activeProvider !== 'gemini_apikey') return;
+    const onFocus = async () => {
+      try {
+        const clip = (await navigator.clipboard.readText())?.trim();
+        if (clip && /^AIza[0-9A-Za-z_-]{30,}$/.test(clip) && !secretInput) {
+          setSecretInput(clip);
+          setClipboardDetectedNotice(true);
+          setTimeout(() => setClipboardDetectedNotice(false), 4000);
+        }
+      } catch {
+        // clipboard permission unavailable
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [settingsOpen, settings.activeProvider, secretInput]);
+
   if (!settingsOpen) return null;
 
   const penDetected = Boolean(penInfo?.detected || stylusSeenLive);
@@ -175,11 +203,88 @@ export const SettingsModal: React.FC = () => {
   const companionOnly = settings.companionPcBehavior === 'companion_only';
 
   const handleSaveApiKey = async () => {
-    if (!activeMeta.secretKey || !secretInput.trim()) return;
-    await tauriApi.saveSecret(activeMeta.secretKey, secretInput.trim());
-    setSecretInput('');
-    await refreshSecretStatus();
-    await syncModels(settings.activeProvider);
+    const secretKey = activeMeta.secretKey;
+    const candidate = secretInput.trim();
+    if (!secretKey || !candidate || testState.loading) return;
+
+    testAbortRef.current?.abort();
+    const ac = new AbortController();
+    testAbortRef.current = ac;
+
+    setTestState({
+      loading: true,
+      msg: isHe ? 'בודק שהמפתח תקין לפני שמירה...' : 'Verifying API key before saving...',
+    });
+
+    const providerId = settings.activeProvider;
+    try {
+      await tauriApi.saveSecret(secretKey, candidate);
+      const res = await findBestWorkingModel({
+        providerId,
+        settings,
+        dynamicModels,
+        preferredFirstModel: settings.activeModel,
+        signal: ac.signal,
+        onProgress: ({ label, index, total }) => {
+          setTestState({
+            loading: true,
+            msg: isHe
+              ? `מאמת מפתח (${index}/${total}): ${label}...`
+              : `Verifying key (${index}/${total}): ${label}...`,
+          });
+        },
+      });
+      testAbortRef.current = null;
+
+      if (res.cancelled) {
+        await tauriApi.deleteSecret(secretKey).catch(() => {});
+        await refreshSecretStatus();
+        setTestState({
+          loading: false,
+          ok: false,
+          msg: isHe ? 'הבדיקה בוטלה — המפתח לא נשמר.' : 'Verification cancelled — key was not saved.',
+        });
+        return;
+      }
+
+      if (res.ok) {
+        if (res.discoveredModels?.length) {
+          await setProviderDiscoveredModels(providerId, res.discoveredModels);
+        }
+        if (res.selectedModel && res.selectedModel !== settings.activeModel) {
+          await updateSettings({ activeModel: res.selectedModel });
+        }
+        setSecretInput('');
+        await refreshSecretStatus();
+        setTestState({
+          loading: false,
+          ok: true,
+          msg: isHe ? `נשמר בהצלחה! ${res.message}` : `Saved! ${res.message}`,
+        });
+      } else {
+        // Key did not work — remove it so an invalid key is never stored
+        await tauriApi.deleteSecret(secretKey).catch(() => {});
+        await refreshSecretStatus();
+        setTestState({
+          loading: false,
+          ok: false,
+          msg: isHe
+            ? `המפתח לא תקין ולכן לא נשמר (${res.message})`
+            : `Key failed verification and was not saved (${res.message})`,
+        });
+      }
+    } catch (e) {
+      testAbortRef.current = null;
+      await tauriApi.deleteSecret(secretKey).catch(() => {});
+      await refreshSecretStatus();
+      setTestState({
+        loading: false,
+        ok: false,
+        msg: isHe
+          ? `שגיאה באימות — המפתח לא נשמר (${e instanceof Error ? e.message : String(e)})`
+          : `Verification failed — key not saved (${e instanceof Error ? e.message : String(e)})`,
+      });
+    }
   };
 
   const handleDeleteApiKey = async () => {
@@ -202,6 +307,21 @@ export const SettingsModal: React.FC = () => {
       setOauthError(e instanceof Error ? e.message : String(e));
     } finally {
       setOauthLoading(false);
+    }
+  };
+
+  const handleOpenRouterOAuth = async () => {
+    setOrOAuthError(null);
+    setOrOAuthLoading(true);
+    try {
+      await tauriApi.openRouterOAuthSignIn();
+      await refreshSecretStatus();
+      await updateSettings({ activeProvider: 'openrouter', activeModel: 'openrouter/free' });
+      await syncModels('openrouter');
+    } catch (e) {
+      setOrOAuthError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOrOAuthLoading(false);
     }
   };
 
@@ -497,7 +617,10 @@ export const SettingsModal: React.FC = () => {
       }`}
     >
       {/* Top Bar */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-black/10 bg-surface-elevated px-3 dark:border-white/10">
+      <div
+        data-tauri-drag-region
+        className="flex h-12 shrink-0 select-none items-center justify-between border-b border-black/10 bg-surface-elevated px-3 dark:border-white/10"
+      >
         <button
           type="button"
           onClick={closeSettings}
@@ -506,9 +629,9 @@ export const SettingsModal: React.FC = () => {
           <BackIcon className="h-3.5 w-3.5 text-accent" />
           <span>{isHe ? 'חזור לצ׳אט' : 'Back to Chat'}</span>
         </button>
-        <div className="flex items-center gap-1.5">
-          <Sliders className="h-3.5 w-3.5 text-accent" />
-          <span className="text-sm font-semibold text-ink">{s.title}</span>
+        <div data-tauri-drag-region className="flex items-center gap-1.5">
+          <Sliders className="pointer-events-none h-3.5 w-3.5 text-accent" />
+          <span className="pointer-events-none text-sm font-semibold text-ink">{s.title}</span>
         </div>
       </div>
 
@@ -540,12 +663,68 @@ export const SettingsModal: React.FC = () => {
 
       {/* Content */}
       <div className="flex-1 space-y-3.5 overflow-y-auto p-3.5 text-xs">
-        {tab === 'providers' && (
+        {tab === 'providers' && (() => {
+          const isGoogleUnified =
+            settings.activeProvider === 'gemini_apikey' ||
+            settings.activeProvider === 'gemini_oauth';
+
+          const otherProviderIds: ProviderId[] = [
+            'openai',
+            'anthropic',
+            'openrouter',
+            'deepseek',
+            'ollama',
+            'lmstudio',
+          ];
+
+          const selectGoogleMode = (mode: 'apikey' | 'oauth') => {
+            setGoogleAuthTab(mode);
+            setTestState({ loading: false });
+            if (mode === 'apikey') {
+              updateSettings({
+                activeProvider: 'gemini_apikey',
+                activeModel: PROVIDER_CATALOG.gemini_apikey.defaultModel,
+              });
+            } else {
+              updateSettings({
+                activeProvider: 'gemini_oauth',
+                activeModel: PROVIDER_CATALOG.gemini_oauth.defaultModel,
+              });
+            }
+          };
+
+          return (
           <>
             <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
               <label className="block font-semibold text-ink">{s.activeProvider}</label>
               <div className="grid grid-cols-2 gap-1.5">
-                {(Object.keys(PROVIDER_CATALOG) as ProviderId[]).map((pid) => {
+                {/* Unified Google / Gemini Hero Tile (API Key + Google Cloud OAuth) */}
+                <button
+                  type="button"
+                  onClick={() => selectGoogleMode(googleAuthTab)}
+                  className={`col-span-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-start transition ${
+                    isGoogleUnified
+                      ? 'border-accent bg-accent-soft text-ink ring-1 ring-accent/40'
+                      : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 font-semibold text-ink">
+                      <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+                      <span>Google / Gemini</span>
+                    </div>
+                    <div className="truncate text-[10px] text-ink-muted">
+                      {isHe
+                        ? 'Google AI Studio API Key · Google Cloud OAuth'
+                        : 'Google AI Studio API Key · Google Cloud OAuth'}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+                    {isHe ? 'מומלץ' : 'Direct'}
+                  </span>
+                </button>
+
+                {otherProviderIds.map((pid) => {
                   const meta = PROVIDER_CATALOG[pid];
                   const selected = settings.activeProvider === pid;
                   return (
@@ -579,15 +758,15 @@ export const SettingsModal: React.FC = () => {
                     : `Priority #1→#${activeModels.length}`}
                 </span>
               </div>
-              <div className="flex gap-1.5">
+              <div className="flex min-w-0 items-center gap-1.5">
                 <select
                   value={settings.activeModel}
                   onChange={(e) => updateSettings({ activeModel: e.target.value })}
-                  className="flex-1 rounded-xl border border-black/10 bg-surface px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none dark:border-white/10"
+                  className="min-w-0 flex-1 truncate rounded-xl border border-black/10 bg-surface px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none dark:border-white/10"
                 >
                   {activeModels.map((m, idx) => (
                     <option key={m.id} value={m.id}>
-                      #{idx + 1} · {m.label} ({m.id})
+                      #{idx + 1} · {m.label}
                     </option>
                   ))}
                   {!activeModels.some((m) => m.id === settings.activeModel) && (
@@ -598,7 +777,7 @@ export const SettingsModal: React.FC = () => {
                   type="button"
                   disabled={modelsSyncing}
                   onClick={handleRefreshProviderModels}
-                  className="rounded-xl border border-black/10 bg-surface px-2.5 text-ink hover:border-accent disabled:opacity-50 dark:border-white/10"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-black/10 bg-surface text-ink hover:border-accent disabled:opacity-50 dark:border-white/10"
                   title={isHe ? 'רענן מודלים זמינים עכשיו' : 'Refresh available models now'}
                 >
                   <RefreshCw className={`h-3.5 w-3.5 ${modelsSyncing ? 'animate-spin' : ''}`} />
@@ -606,55 +785,151 @@ export const SettingsModal: React.FC = () => {
               </div>
             </div>
 
-            {activeMeta.usesGoogleOAuth && (
-              <div className="space-y-2.5 rounded-2xl border border-accent/30 bg-accent-soft/40 p-3.5">
-                <div className="font-semibold text-ink">{s.oauthTitle}</div>
-                <p className="text-[11px] leading-relaxed text-ink-secondary">{s.oauthDesc}</p>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={settings.googleOAuthClientId}
-                  onChange={(e) => updateSettings({ googleOAuthClientId: e.target.value })}
-                  placeholder="xxxxx.apps.googleusercontent.com"
-                  className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
-                />
-                <input
-                  type="password"
-                  dir="ltr"
-                  value={googleClientSecret}
-                  onChange={(e) => setGoogleClientSecret(e.target.value)}
-                  placeholder={s.oauthSecretPlaceholder}
-                  className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
-                />
-
-                {googleAuth.signedIn ? (
-                  <div className="flex items-center justify-between rounded-xl bg-emerald-500/15 px-3 py-2 text-emerald-300">
-                    <span>{s.oauthConnected(googleAuth.email || s.oauthGoogleAccount)}</span>
-                    <button
-                      type="button"
-                      onClick={handleGoogleSignOut}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] text-white hover:bg-rose-500/80"
-                    >
-                      <LogOut className="h-3 w-3" />
-                      <span>{s.signOut}</span>
-                    </button>
+            {/* Unified Google / Gemini Auth Panel (Direct API Key + Google Cloud OAuth) */}
+            {isGoogleUnified && (
+              <div className="space-y-3 rounded-2xl border border-accent/30 bg-surface-elevated p-3.5 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 font-semibold text-ink">
+                    <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+                    <span>{isHe ? 'התחברות Google / Gemini' : 'Google / Gemini Connection'}</span>
                   </div>
-                ) : (
+                  {((googleAuthTab === 'apikey' && hasKeyMap['gemini_api_key']) ||
+                    (googleAuthTab === 'oauth' && googleAuth.signedIn)) ? (
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+                      {s.savedSecurely}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-400">
+                      {s.notConfigured}
+                    </span>
+                  )}
+                </div>
+
+                {/* 2-Tab Segmented Switcher: Direct Gemini API Key vs Google Cloud OAuth */}
+                <div className="grid grid-cols-2 gap-1 rounded-xl border border-black/10 bg-surface p-0.5 dark:border-white/10">
                   <button
                     type="button"
-                    disabled={oauthLoading || !settings.googleOAuthClientId.trim()}
-                    onClick={handleGoogleSignIn}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent py-2 font-medium text-white transition hover:bg-accent-hover disabled:opacity-50"
+                    onClick={() => selectGoogleMode('apikey')}
+                    className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                      googleAuthTab === 'apikey'
+                        ? 'bg-accent text-white shadow-sm'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
                   >
-                    {oauthLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>{s.signInGoogle}</span>
+                    Gemini API Key
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => selectGoogleMode('oauth')}
+                    className={`rounded-lg px-2 py-1.5 text-[11px] font-medium transition ${
+                      googleAuthTab === 'oauth'
+                        ? 'bg-accent text-white shadow-sm'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    Google Cloud OAuth
+                  </button>
+                </div>
+
+                {googleAuthTab === 'apikey' && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] leading-relaxed text-ink-secondary">
+                      {s.geminiFreeTip}
+                    </p>
+                    {clipboardDetectedNotice && (
+                      <div className="rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-[11px] text-emerald-400">
+                        {isHe
+                          ? 'זיהינו מפתח Gemini מהלוח והדבקנו אותו אוטומטית — לחץ שמור!'
+                          : 'Detected a Gemini API key from your clipboard — click Save!'}
+                      </div>
+                    )}
+                    <div className="flex gap-1.5">
+                      <input
+                        type="password"
+                        dir="ltr"
+                        value={secretInput}
+                        onChange={(e) => setSecretInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && secretInput.trim() && !testState.loading) {
+                            e.preventDefault();
+                            void handleSaveApiKey();
+                          }
+                        }}
+                        placeholder={s.pasteNewKey}
+                        className="flex-1 rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveApiKey}
+                        disabled={!secretInput.trim() || testState.loading}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+                      >
+                        {testState.loading && <Loader2 className="h-3 w-3 animate-spin" />}
+                        <span>{s.save}</span>
+                      </button>
+                      {hasKeyMap['gemini_api_key'] && (
+                        <button
+                          type="button"
+                          onClick={handleDeleteApiKey}
+                          className="rounded-xl bg-rose-500/15 px-2.5 py-1.5 text-rose-400 hover:bg-rose-500/25"
+                        >
+                          {s.delete}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 )}
-                {oauthError && <div className="text-[11px] text-rose-400">{oauthError}</div>}
+
+                {googleAuthTab === 'oauth' && (
+                  <div className="space-y-2.5">
+                    <p className="text-[11px] leading-relaxed text-ink-secondary">{s.oauthDesc}</p>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={settings.googleOAuthClientId}
+                      onChange={(e) => updateSettings({ googleOAuthClientId: e.target.value })}
+                      placeholder="xxxxx.apps.googleusercontent.com"
+                      className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
+                    />
+                    <input
+                      type="password"
+                      dir="ltr"
+                      value={googleClientSecret}
+                      onChange={(e) => setGoogleClientSecret(e.target.value)}
+                      placeholder={s.oauthSecretPlaceholder}
+                      className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
+                    />
+
+                    {googleAuth.signedIn ? (
+                      <div className="flex items-center justify-between rounded-xl bg-emerald-500/15 px-3 py-2 text-emerald-300">
+                        <span>{s.oauthConnected(googleAuth.email || s.oauthGoogleAccount)}</span>
+                        <button
+                          type="button"
+                          onClick={handleGoogleSignOut}
+                          className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] text-white hover:bg-rose-500/80"
+                        >
+                          <LogOut className="h-3 w-3" />
+                          <span>{s.signOut}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={oauthLoading || !settings.googleOAuthClientId.trim()}
+                        onClick={handleGoogleSignIn}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent py-2 font-medium text-white transition hover:bg-accent-hover disabled:opacity-50"
+                      >
+                        {oauthLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>{s.signInGoogle}</span>
+                      </button>
+                    )}
+                    {oauthError && <div className="text-[11px] text-rose-400">{oauthError}</div>}
+                  </div>
+                )}
               </div>
             )}
 
-            {activeMeta.requiresKey && activeMeta.secretKey && (
+            {!isGoogleUnified && activeMeta.requiresKey && activeMeta.secretKey && (
               <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-semibold text-ink">
@@ -672,8 +947,30 @@ export const SettingsModal: React.FC = () => {
                   )}
                 </div>
 
-                {settings.activeProvider === 'gemini_apikey' && (
-                  <p className="text-[11px] text-ink-secondary">{s.geminiFreeTip}</p>
+                {settings.activeProvider === 'openrouter' && (
+                  <div className="space-y-1.5 rounded-xl border border-indigo-400/25 bg-indigo-500/10 p-2.5">
+                    <div className="text-[11px] text-ink-secondary">
+                      {isHe
+                        ? 'אפשר להתחבר ל-OpenRouter בלחיצה אחת דרך הדפדפן במקום להעתיק מפתח ידנית:'
+                        : 'Connect to OpenRouter in 1 click via browser instead of pasting a key manually:'}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={orOAuthLoading}
+                      onClick={handleOpenRouterOAuth}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent py-2 text-xs font-medium text-white transition hover:bg-accent-hover disabled:opacity-50"
+                    >
+                      {orOAuthLoading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        {isHe ? 'התחבר לחשבון OpenRouter' : 'Connect OpenRouter Account'}
+                      </span>
+                    </button>
+                    {orOAuthError && <div className="text-[11px] text-rose-400">{orOAuthError}</div>}
+                  </div>
                 )}
 
                 <div className="flex gap-1.5">
@@ -682,16 +979,23 @@ export const SettingsModal: React.FC = () => {
                     dir="ltr"
                     value={secretInput}
                     onChange={(e) => setSecretInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && secretInput.trim() && !testState.loading) {
+                        e.preventDefault();
+                        void handleSaveApiKey();
+                      }
+                    }}
                     placeholder={s.pasteNewKey}
                     className="flex-1 rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
                   />
                   <button
                     type="button"
                     onClick={handleSaveApiKey}
-                    disabled={!secretInput.trim()}
-                    className="rounded-xl bg-accent px-3 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-40"
+                    disabled={!secretInput.trim() || testState.loading}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 font-medium text-white hover:bg-accent-hover disabled:opacity-40"
                   >
-                    {s.save}
+                    {testState.loading && <Loader2 className="h-3 w-3 animate-spin" />}
+                    <span>{s.save}</span>
                   </button>
                   {hasKeyMap[activeMeta.secretKey] && (
                     <button
@@ -785,7 +1089,8 @@ export const SettingsModal: React.FC = () => {
               )}
             </div>
           </>
-        )}
+          );
+        })()}
 
         {tab === 'companion' && (
           <>

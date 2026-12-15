@@ -1,12 +1,13 @@
 @import '../../src/index.css';
 
-/* Lock the mobile browser viewport so touch-swiping scrolls ONLY the chat messages container */
+/* Lock the mobile browser viewport edge-to-edge (including iOS PWA safe-area) so touch-swiping scrolls ONLY the chat */
 html,
 body {
   position: fixed;
   inset: 0;
   width: 100%;
-  height: 100dvh;
+  height: 100%;
+  background-color: #101524;
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;

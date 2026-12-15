@@ -102,6 +102,8 @@ export const tauriApi = {
       : Promise.resolve({ signedIn: false, email: null, expiresAt: null }),
   googleOAuthSignOut: () =>
     isTauriRuntime() ? invoke<void>('google_oauth_sign_out') : Promise.resolve(),
+  openRouterOAuthSignIn: () =>
+    isTauriRuntime() ? invoke<boolean>('openrouter_oauth_sign_in') : Promise.resolve(false),
 
   // CORS-free AI proxy
   aiProxyRequest: (req: ProxyRequestPayload) => invoke<ProxySimpleResponse>('ai_proxy_request', { req }),

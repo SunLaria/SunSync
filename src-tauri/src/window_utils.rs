@@ -108,7 +108,7 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow) {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::System::Threading::AttachThreadInput;
         use windows::Win32::UI::WindowsAndMessaging::{
             BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
             SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST,
@@ -124,10 +124,11 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow) {
                 } else {
                     0
                 };
-                let cur_tid = GetCurrentThreadId();
+                let win_tid = GetWindowThreadProcessId(hwnd, None);
                 let attached = fg_tid != 0
-                    && fg_tid != cur_tid
-                    && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+                    && win_tid != 0
+                    && fg_tid != win_tid
+                    && AttachThreadInput(win_tid, fg_tid, true).as_bool();
 
                 if IsIconic(hwnd).as_bool() {
                     let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -159,7 +160,7 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow) {
                 let _ = SetForegroundWindow(hwnd);
 
                 if attached {
-                    let _ = AttachThreadInput(cur_tid, fg_tid, false);
+                    let _ = AttachThreadInput(win_tid, fg_tid, false);
                 }
             }
         }
@@ -193,7 +194,8 @@ pub fn position_overlay_on_virtual_screen(
     {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+            SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_SHOWWINDOW,
         };
 
         let raw_hwnd = window
@@ -203,18 +205,30 @@ pub fn position_overlay_on_virtual_screen(
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            let _ = SetWindowPos(
+                hwnd,
                 HWND_TOPMOST,
                 bounds.x,
                 bounds.y,
                 bounds.width as i32,
                 target_h as i32,
-                SWP_SHOWWINDOW | SWP_NOACTIVATE,
+                SWP_SHOWWINDOW,
             );
         }
     }
 
-    let _ = window.set_position(PhysicalPosition::new(bounds.x, bounds.y));
-    let _ = window.set_size(PhysicalSize::new(bounds.width, target_h));
+    #[cfg(not(windows))]
+    {
+        let _ = window.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+        let _ = window.set_size(PhysicalSize::new(bounds.width, target_h));
+    }
     let _ = window.set_always_on_top(true);
     let _ = window.show();
     let _ = window.set_focus();
@@ -229,10 +243,13 @@ pub fn position_main_panel_dock(window: &WebviewWindow, dock: &str) -> Result<()
         let mon_size = monitor.size();
         let scale = monitor.scale_factor();
 
-        let panel_w = (460.0 * scale) as i32;
-        let panel_h = ((mon_size.height as f64 * 0.78).clamp(520.0 * scale, 780.0 * scale)) as i32;
         let margin_top = (14.0 * scale) as i32;
         let margin_side = (18.0 * scale) as i32;
+        let max_panel_h = (mon_size.height as i32 - margin_top - (56.0 * scale) as i32).max(380);
+        let max_panel_w = (mon_size.width as i32 - margin_side * 2).max(340);
+        let panel_w = ((460.0 * scale) as i32).min(max_panel_w);
+        let panel_h = (((mon_size.height as f64 * 0.78).clamp(520.0 * scale, 780.0 * scale)) as i32)
+            .min(max_panel_h);
 
         let x = match dock {
             "right" => mon_pos.x + (mon_size.width as i32) - panel_w - margin_side,
@@ -241,8 +258,8 @@ pub fn position_main_panel_dock(window: &WebviewWindow, dock: &str) -> Result<()
         };
         let y = mon_pos.y + margin_top;
 
-        let _ = window.set_size(PhysicalSize::new(panel_w as u32, panel_h as u32));
         let _ = window.set_position(PhysicalPosition::new(x.max(mon_pos.x), y));
+        let _ = window.set_size(PhysicalSize::new(panel_w as u32, panel_h as u32));
     }
     Ok(())
 }
@@ -267,24 +284,40 @@ pub fn read_current_window_bounds(window: &WebviewWindow) -> Option<SavedWindowB
 }
 
 /// Restores saved window position & size ONLY if the header remains safely reachable inside
-/// the current connected virtual screen (protects against unplugged second monitors).
+/// an actual connected monitor (protects against unplugged second monitors & staggered dead zones).
 pub fn restore_saved_window_bounds(window: &WebviewWindow, bounds: SavedWindowBounds) -> bool {
     if bounds.width < 320 || bounds.height < 380 || bounds.width > 4200 || bounds.height > 3000 {
         return false;
     }
-    let vs = get_virtual_screen_bounds();
-    let vs_right = vs.x + vs.width as i32;
-    let vs_bottom = vs.y + vs.height as i32;
+    let bw = bounds.width.min(i32::MAX as u32) as i32;
+    let b_right = bounds.x.saturating_add(bw);
 
-    // Ensure at least 120px horizontally and the top 60px title bar are visibly on-screen
-    let visible_x = (bounds.x + bounds.width as i32).min(vs_right) - bounds.x.max(vs.x);
-    let top_in_view = bounds.y >= vs.y - 20 && bounds.y <= vs_bottom - 80;
-    if visible_x < 120 || !top_in_view {
+    let reachable = if let Ok(monitors) = window.available_monitors() {
+        monitors.iter().any(|m| {
+            let mp = m.position();
+            let ms = m.size();
+            let m_right = mp.x.saturating_add(ms.width as i32);
+            let m_bottom = mp.y.saturating_add(ms.height as i32);
+            let overlap_x = b_right.min(m_right).saturating_sub(bounds.x.max(mp.x));
+            let top_in_view = bounds.y >= mp.y.saturating_sub(20) && bounds.y <= m_bottom.saturating_sub(80);
+            overlap_x >= 120 && top_in_view
+        })
+    } else {
+        let vs = get_virtual_screen_bounds();
+        let vs_right = vs.x.saturating_add(vs.width as i32);
+        let vs_bottom = vs.y.saturating_add(vs.height as i32);
+        let overlap_x = b_right.min(vs_right).saturating_sub(bounds.x.max(vs.x));
+        let top_in_view = bounds.y >= vs.y.saturating_sub(20) && bounds.y <= vs_bottom.saturating_sub(80);
+        overlap_x >= 120 && top_in_view
+    };
+
+    if !reachable {
         return false;
     }
 
-    let _ = window.set_size(PhysicalSize::new(bounds.width, bounds.height));
+    // Position FIRST, then size — prevents mixed-DPI WM_DPICHANGED shrink loops
     let _ = window.set_position(PhysicalPosition::new(bounds.x, bounds.y));
+    let _ = window.set_size(PhysicalSize::new(bounds.width, bounds.height));
     true
 }
 
