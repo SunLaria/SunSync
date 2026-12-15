@@ -46,15 +46,10 @@ export const CompanionApp: React.FC = () => {
     localStorage.setItem('studylens_companion_lang', lang);
     applyDocumentLanguage(lang);
   }, [lang]);
-  const [pin, setPin] = useState<string>(() => {
-    const params = new URLSearchParams(window.location.search);
-    const urlPin = params.get('pin');
-    if (urlPin) {
-      sessionStorage.setItem('studylens_companion_pin', urlPin);
-      return urlPin;
-    }
-    return sessionStorage.getItem('studylens_companion_pin') || '';
+  const [sessionToken, setSessionToken] = useState<string>(() => {
+    return localStorage.getItem('sunsync_companion_session') || '';
   });
+  const [pairingInProgress, setPairingInProgress] = useState(false);
   const [pinRequired, setPinRequired] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState<string | null>(null);
@@ -108,15 +103,68 @@ export const CompanionApp: React.FC = () => {
   streamingMsgIdRef.current = streamingMsgId;
 
   const authHeaders = useCallback((): Record<string, string> => {
-    return pin ? { 'x-companion-pin': pin } : {};
-  }, [pin]);
+    return sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {};
+  }, [sessionToken]);
+
+  // Exchange single-use QR ?pair=<code> (or legacy ?pin=) via POST /api/pair and immediately wipe URL query params
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const pairCode = params.get('pair');
+    const legacyPin = params.get('pin');
+    if (!pairCode && !legacyPin) return;
+
+    // Immediately strip sensitive pairing parameters from browser history & URL bar
+    try {
+      window.history.replaceState({}, '', window.location.pathname || '/');
+    } catch {
+      // ignore
+    }
+
+    setPairingInProgress(true);
+    fetch('/api/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(pairCode ? { pairingCode: pairCode } : { pin: legacyPin }),
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          setPinRequired(true);
+          setPinError(
+            isHe
+              ? 'קוד הצימוד פג תוקף או כבר שומש — סרוק QR חדש מהמחשב או הזן PIN.'
+              : 'Pairing code expired or already used — scan a fresh QR from your PC or enter PIN.'
+          );
+          return;
+        }
+        const data = (await res.json()) as { sessionToken?: string };
+        if (data.sessionToken) {
+          localStorage.setItem('sunsync_companion_session', data.sessionToken);
+          setSessionToken(data.sessionToken);
+          setPinRequired(false);
+          setPinError(null);
+        }
+      })
+      .catch(() => {
+        setPcUnreachable(true);
+      })
+      .finally(() => {
+        setPairingInProgress(false);
+      });
+  }, [isHe]);
 
   const fetchConversations = useCallback(async () => {
+    if (pairingInProgress) return;
     try {
       const res = await fetch('/api/conversations', { headers: authHeaders() });
       if (res.status === 401) {
+        localStorage.removeItem('sunsync_companion_session');
+        setSessionToken('');
         setPinRequired(true);
-        setPinError('נדרש קוד PIN תקף כדי להתחבר');
+        setPinError(
+          isHe
+            ? 'נדרש צימוד מאובטח — סרוק את קוד ה-QR מ-SunSync במחשב או הזן קוד PIN.'
+            : 'Device pairing required — scan the QR code from SunSync on PC or enter PIN.'
+        );
         return;
       }
       if (!res.ok) return;
@@ -260,7 +308,7 @@ export const CompanionApp: React.FC = () => {
 
   // Resilient WebSocket live sync connection to PC
   useEffect(() => {
-    if (pinRequired) return;
+    if (pinRequired || pairingInProgress || !sessionToken) return;
 
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
@@ -268,7 +316,7 @@ export const CompanionApp: React.FC = () => {
 
     const connect = () => {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const qs = pin ? `?pin=${encodeURIComponent(pin)}` : '';
+      const qs = `?session=${encodeURIComponent(sessionToken)}`;
       ws = new WebSocket(`${proto}//${window.location.host}/ws${qs}`);
 
       ws.onopen = () => {
@@ -372,7 +420,7 @@ export const CompanionApp: React.FC = () => {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [fetchConversations, fetchMessages, pin, pinRequired, wsReconnectNonce]);
+  }, [fetchConversations, fetchMessages, sessionToken, pinRequired, pairingInProgress, wsReconnectNonce]);
 
   const groupedConversations = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -397,12 +445,39 @@ export const CompanionApp: React.FC = () => {
 
   const activeConv = conversations.find((c) => c.id === activeId) ?? null;
 
-  const handlePinSubmit = (e: React.FormEvent) => {
+  const handlePinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = pinInput.trim();
-    sessionStorage.setItem('studylens_companion_pin', cleaned);
-    setPin(cleaned);
-    setPinRequired(false);
+    if (!cleaned) return;
+    setPairingInProgress(true);
+    setPinError(null);
+    try {
+      const res = await fetch('/api/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: cleaned }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        setPinError(
+          errBody.error ||
+            (isHe ? 'קוד PIN שגוי או שנחסמת זמנית.' : 'Invalid PIN or temporarily rate-limited.')
+        );
+        return;
+      }
+      const data = (await res.json()) as { sessionToken?: string };
+      if (data.sessionToken) {
+        localStorage.setItem('sunsync_companion_session', data.sessionToken);
+        setSessionToken(data.sessionToken);
+        setPinInput('');
+        setPinRequired(false);
+        setWsReconnectNonce((n) => n + 1);
+      }
+    } catch {
+      setPcUnreachable(true);
+    } finally {
+      setPairingInProgress(false);
+    }
   };
 
   const handleSendFollowUp = async (e: React.FormEvent) => {
@@ -808,7 +883,7 @@ export const CompanionApp: React.FC = () => {
                           {msg.attachments.map((att) => {
                             const src = att.dataBase64
                               ? `data:${att.mimeType};base64,${att.dataBase64}`
-                              : `/api/attachments/${att.id}${pin ? `?pin=${encodeURIComponent(pin)}` : ''}`;
+                              : `/api/attachments/${att.id}`;
                             return (
                               <button
                                 key={att.id}

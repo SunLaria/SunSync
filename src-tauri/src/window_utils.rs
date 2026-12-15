@@ -102,9 +102,58 @@ pub fn set_exclude_from_capture(window: &WebviewWindow, exclude: bool) -> Result
     }
 }
 
+/// Checks whether the current Windows foreground window (belonging to another process)
+/// is running in true fullscreen mode (e.g., fullscreen YouTube, Zoom, PowerPoint).
+#[cfg(windows)]
+fn is_other_app_fullscreen(our_hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+    };
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || fg.0 == our_hwnd.0 {
+            return false;
+        }
+        let mut fg_pid: u32 = 0;
+        let mut our_pid: u32 = 0;
+        GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+        GetWindowThreadProcessId(our_hwnd, Some(&mut our_pid));
+        if fg_pid == 0 || fg_pid == our_pid {
+            return false;
+        }
+        let mut win_rect = RECT::default();
+        if GetWindowRect(fg, &mut win_rect).is_err() {
+            return false;
+        }
+        let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            return false;
+        }
+        let mr = mi.rcMonitor;
+        // Fullscreen window covers the entire monitor bounds (including taskbar area)
+        win_rect.left <= mr.left
+            && win_rect.top <= mr.top
+            && win_rect.right >= mr.right
+            && win_rect.bottom >= mr.bottom
+    }
+}
+
 /// Forces a floating window to the very top of Windows' TOPMOST Z-order band,
-/// reliably appearing ABOVE fullscreen Chrome/Edge YouTube and fullscreen Zoom windows!
-pub fn force_show_above_fullscreen(window: &WebviewWindow) {
+/// reliably appearing ABOVE fullscreen Chrome/Edge YouTube and fullscreen Zoom windows.
+/// When `allow_steal_focus` is false AND another app is in fullscreen mode, shows the panel
+/// with `SW_SHOWNOACTIVATE` + `SWP_NOACTIVATE` so Windows Shell does NOT pop up the Taskbar!
+pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bool) {
+    let mut keep_no_activate = false;
+
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HWND;
@@ -113,63 +162,81 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow) {
             BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
             SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
+            SW_SHOWNOACTIVATE,
         };
 
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0);
+            keep_no_activate = !allow_steal_focus && is_other_app_fullscreen(hwnd);
+
             unsafe {
-                let fg_hwnd = GetForegroundWindow();
-                let fg_tid = if !fg_hwnd.0.is_null() {
-                    GetWindowThreadProcessId(fg_hwnd, None)
+                if keep_no_activate {
+                    // Float cleanly ABOVE fullscreen YouTube/Zoom WITHOUT stealing focus ->
+                    // Windows keeps the fullscreen video active and the Taskbar stays hidden!
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
                 } else {
-                    0
-                };
-                let win_tid = GetWindowThreadProcessId(hwnd, None);
-                let attached = fg_tid != 0
-                    && win_tid != 0
-                    && fg_tid != win_tid
-                    && AttachThreadInput(win_tid, fg_tid, true).as_bool();
+                    let fg_hwnd = GetForegroundWindow();
+                    let fg_tid = if !fg_hwnd.0.is_null() {
+                        GetWindowThreadProcessId(fg_hwnd, None)
+                    } else {
+                        0
+                    };
+                    let win_tid = GetWindowThreadProcessId(hwnd, None);
+                    let attached = fg_tid != 0
+                        && win_tid != 0
+                        && fg_tid != win_tid
+                        && AttachThreadInput(win_tid, fg_tid, true).as_bool();
 
-                if IsIconic(hwnd).as_bool() {
-                    let _ = ShowWindow(hwnd, SW_RESTORE);
-                } else {
-                    let _ = ShowWindow(hwnd, SW_SHOW);
-                }
+                    if IsIconic(hwnd).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_RESTORE);
+                    } else {
+                        let _ = ShowWindow(hwnd, SW_SHOW);
+                    }
 
-                // Toggling NOTOPMOST -> TOPMOST forces Windows DWM to re-promote our window
-                // above fullscreen browser video players (YouTube / Zoom fullscreen)
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_NOTOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-                let _ = SetWindowPos(
-                    hwnd,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-                );
-                let _ = BringWindowToTop(hwnd);
-                let _ = SetForegroundWindow(hwnd);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_NOTOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                    );
+                    let _ = BringWindowToTop(hwnd);
+                    let _ = SetForegroundWindow(hwnd);
 
-                if attached {
-                    let _ = AttachThreadInput(win_tid, fg_tid, false);
+                    if attached {
+                        let _ = AttachThreadInput(win_tid, fg_tid, false);
+                    }
                 }
             }
         }
     }
 
     let _ = window.set_always_on_top(true);
-    let _ = window.show();
-    let _ = window.unminimize();
-    let _ = window.set_focus();
+    if !keep_no_activate {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
 }
 
 /// Positions the frameless capture overlay window across the exact physical virtual screen

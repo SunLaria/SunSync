@@ -41,6 +41,16 @@ pub struct MessageRecord {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompanionSessionRecord {
+    pub id: String,
+    pub device_label: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub last_seen_at: i64,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -69,62 +79,151 @@ impl Database {
     pub fn open(data_dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir)
             .map_err(|e| format!("Failed to create data directory: {e}"))?;
-        let db_path = data_dir.join("studylens.db");
-        let conn = Connection::open(&db_path)
+        let db_path = data_dir.join(crate::constants::DB_FILENAME);
+        let mut conn = Connection::open(&db_path)
             .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+        Self::initialize_connection(&mut conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
 
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self, String> {
+        let mut conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        Self::initialize_connection(&mut conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    fn initialize_connection(conn: &mut Connection) -> Result<(), String> {
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
             PRAGMA foreign_keys = ON;
             PRAGMA synchronous = NORMAL;
 
-            CREATE TABLE IF NOT EXISTS conversations (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                topic TEXT NOT NULL DEFAULT 'כללי',
-                summary TEXT NOT NULL DEFAULT '',
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at INTEGER NOT NULL
             );
-
-            CREATE TABLE IF NOT EXISTS messages (
-                id TEXT PRIMARY KEY,
-                conversation_id TEXT NOT NULL,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                model_used TEXT,
-                provider_used TEXT,
-                created_at INTEGER NOT NULL,
-                FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS attachments (
-                id TEXT PRIMARY KEY,
-                message_id TEXT NOT NULL,
-                mime_type TEXT NOT NULL,
-                data_base64 TEXT NOT NULL,
-                width INTEGER NOT NULL DEFAULT 0,
-                height INTEGER NOT NULL DEFAULT 0,
-                FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS app_settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
-            CREATE INDEX IF NOT EXISTS idx_attachments_msg ON attachments(message_id);
-            CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
             ",
         )
-        .map_err(|e| format!("Failed to run DB migrations: {e}"))?;
+        .map_err(|e| format!("Failed to configure SQLite pragmas: {e}"))?;
 
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        let current_version: i64 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+
+        if current_version < 1 {
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("Failed starting migration v1: {e}"))?;
+            tx.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    topic TEXT NOT NULL DEFAULT 'כללי',
+                    summary TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS messages (
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    model_used TEXT,
+                    provider_used TEXT,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS attachments (
+                    id TEXT PRIMARY KEY,
+                    message_id TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    data_base64 TEXT NOT NULL,
+                    width INTEGER NOT NULL DEFAULT 0,
+                    height INTEGER NOT NULL DEFAULT 0,
+                    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at);
+                CREATE INDEX IF NOT EXISTS idx_attachments_msg ON attachments(message_id);
+                CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
+                ",
+            )
+            .map_err(|e| format!("Migration v1 failed: {e}"))?;
+            tx.execute(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (1, ?1)",
+                params![Utc::now().timestamp_millis()],
+            )
+            .map_err(|e| format!("Recording migration v1 failed: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("Commit migration v1 failed: {e}"))?;
+        }
+
+        if current_version < 2 {
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("Failed starting migration v2: {e}"))?;
+            tx.execute_batch(
+                "
+                CREATE TABLE IF NOT EXISTS companion_sessions (
+                    id TEXT PRIMARY KEY,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    device_label TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    last_seen_at INTEGER NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_companion_sessions_hash ON companion_sessions(token_hash);
+                ",
+            )
+            .map_err(|e| format!("Migration v2 failed: {e}"))?;
+            tx.execute(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (2, ?1)",
+                params![Utc::now().timestamp_millis()],
+            )
+            .map_err(|e| format!("Recording migration v2 failed: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("Commit migration v2 failed: {e}"))?;
+        }
+
+        Ok(())
+    }
+
+    pub fn schema_version(&self) -> Result<i64, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn check_integrity(&self) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let status: String = conn
+            .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(status.eq_ignore_ascii_case("ok"))
     }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, String> {
@@ -446,5 +545,224 @@ impl Database {
         )
         .optional()
         .map_err(|e| e.to_string())
+    }
+
+    // ========================================================================
+    // Companion Paired Device Sessions (Revocable SHA-256 Token Store)
+    // ========================================================================
+
+    pub fn create_companion_session(
+        &self,
+        token_hash: &str,
+        device_label: &str,
+        ttl_secs: i64,
+    ) -> Result<CompanionSessionRecord, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().timestamp_millis();
+        let expires_at = now + ttl_secs.max(60) * 1000;
+        let id = Uuid::new_v4().to_string();
+        let clean_label: String = device_label.trim().chars().take(64).collect();
+        let label = if clean_label.is_empty() {
+            "Paired Device".to_string()
+        } else {
+            clean_label
+        };
+
+        conn.execute(
+            "INSERT INTO companion_sessions (id, token_hash, device_label, created_at, expires_at, last_seen_at, revoked)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
+            params![id, token_hash, label, now, expires_at, now],
+        )
+        .map_err(|e| e.to_string())?;
+
+        Ok(CompanionSessionRecord {
+            id,
+            device_label: label,
+            created_at: now,
+            expires_at,
+            last_seen_at: now,
+        })
+    }
+
+    /// Validates a hashed session token, updating `last_seen_at` and returning the session ID if valid.
+    pub fn validate_companion_session(&self, token_hash: &str) -> Result<Option<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().timestamp_millis();
+        let row: Option<(String, i64, i64)> = conn
+            .query_row(
+                "SELECT id, expires_at, revoked FROM companion_sessions WHERE token_hash = ?1",
+                params![token_hash],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        match row {
+            Some((id, expires_at, revoked)) if revoked == 0 && expires_at > now => {
+                let _ = conn.execute(
+                    "UPDATE companion_sessions SET last_seen_at = ?1 WHERE id = ?2",
+                    params![now, id],
+                );
+                Ok(Some(id))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub fn list_companion_sessions(&self) -> Result<Vec<CompanionSessionRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().timestamp_millis();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, device_label, created_at, expires_at, last_seen_at
+                 FROM companion_sessions
+                 WHERE revoked = 0 AND expires_at > ?1
+                 ORDER BY last_seen_at DESC
+                 LIMIT 50",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map(params![now], |r| {
+                Ok(CompanionSessionRecord {
+                    id: r.get(0)?,
+                    device_label: r.get(1)?,
+                    created_at: r.get(2)?,
+                    expires_at: r.get(3)?,
+                    last_seen_at: r.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut list = Vec::new();
+        for item in rows {
+            list.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(list)
+    }
+
+    pub fn revoke_companion_session(&self, session_id: &str) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let updated = conn
+            .execute(
+                "UPDATE companion_sessions SET revoked = 1 WHERE id = ?1",
+                params![session_id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(updated > 0)
+    }
+
+    pub fn revoke_all_companion_sessions(&self) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("UPDATE companion_sessions SET revoked = 1 WHERE revoked = 0", [])
+            .map_err(|e| e.to_string())
+    }
+
+    /// Exports all user-owned conversations and text messages (omitting huge base64 blobs) as JSON.
+    pub fn export_conversations_json(&self) -> Result<String, String> {
+        let convs = self.list_conversations(500)?;
+        let mut exported = Vec::with_capacity(convs.len());
+        for c in convs {
+            let msgs = self.get_messages(&c.id)?;
+            let slim_msgs: Vec<serde_json::Value> = msgs
+                .into_iter()
+                .map(|m| {
+                    serde_json::json!({
+                        "id": m.id,
+                        "role": m.role,
+                        "content": m.content,
+                        "modelUsed": m.model_used,
+                        "providerUsed": m.provider_used,
+                        "attachmentCount": m.attachments.len(),
+                        "createdAt": m.created_at,
+                    })
+                })
+                .collect();
+            exported.push(serde_json::json!({
+                "id": c.id,
+                "title": c.title,
+                "topic": c.topic,
+                "summary": c.summary,
+                "createdAt": c.created_at,
+                "updatedAt": c.updated_at,
+                "messages": slim_msgs,
+            }));
+        }
+        serde_json::to_string_pretty(&serde_json::json!({
+            "app": crate::constants::APP_NAME,
+            "exportedAt": Utc::now().to_rfc3339(),
+            "conversations": exported,
+        }))
+        .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_legacy_unversioned_db_cleanly() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        // Simulate a legacy v0 SunSync database created before schema_migrations existed
+        conn.execute_batch(
+            "
+            CREATE TABLE conversations (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                topic TEXT NOT NULL DEFAULT 'כללי',
+                summary TEXT NOT NULL DEFAULT '',
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+            INSERT INTO conversations VALUES ('c1', 'אינפי 2', 'מתמטיקה', '', 100, 100);
+            ",
+        )
+        .unwrap();
+
+        Database::initialize_connection(&mut conn).unwrap();
+        let db = Database {
+            conn: Mutex::new(conn),
+        };
+        assert_eq!(db.schema_version().unwrap(), crate::constants::DB_SCHEMA_VERSION);
+        assert!(db.check_integrity().unwrap());
+        let convs = db.list_conversations(10).unwrap();
+        assert_eq!(convs.len(), 1);
+        assert_eq!(convs[0].title, "אינפי 2");
+    }
+
+    #[test]
+    fn companion_session_lifecycle_and_revocation() {
+        let db = Database::open_in_memory().unwrap();
+        let sess = db
+            .create_companion_session("hash_abc", "iPhone Safari", 3600)
+            .unwrap();
+        assert_eq!(
+            db.validate_companion_session("hash_abc").unwrap().as_deref(),
+            Some(sess.id.as_str())
+        );
+        assert_eq!(db.list_companion_sessions().unwrap().len(), 1);
+
+        assert!(db.revoke_companion_session(&sess.id).unwrap());
+        assert!(db.validate_companion_session("hash_abc").unwrap().is_none());
+        assert_eq!(db.list_companion_sessions().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn move_messages_rejects_empty_and_updates_count() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(db
+            .move_messages_to_new_conversation(&[], "Empty", "General")
+            .is_err());
+
+        let c1 = db.create_conversation("Old", "Physics", "").unwrap();
+        let m1 = db
+            .add_message(&c1.id, "user", "Hello", None, None, &[])
+            .unwrap();
+        let c2 = db
+            .move_messages_to_new_conversation(&[m1.id.clone()], "New", "Math")
+            .unwrap();
+        assert_eq!(c2.message_count, 1);
+        assert_eq!(db.get_messages(&c2.id).unwrap().len(), 1);
     }
 }

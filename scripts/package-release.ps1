@@ -1,6 +1,10 @@
+# Hardened SunSync Windows Release Packager
 # Builds BOTH:
 #   1. Portable build:  release/portable/SunSync.exe (+ SunSyncCapture.exe + portable.flag + companion-dist) & release/SunSync-Portable.zip
 #   2. Windows Installers: release/SunSync-Setup.exe (NSIS) & release/SunSync.msi (MSI)
+#   3. Integrity artifacts: release/checksums.sha256 & release/release-manifest.json
+# Guarantees preservation of local release/portable/data/ via try/finally even if packaging fails,
+# and NEVER includes user data or credentials in the shareable SunSync-Portable.zip.
 
 $ErrorActionPreference = "Stop"
 
@@ -15,11 +19,14 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
-Write-Host "[1/4] Building Companion PWA and Desktop Frontend..." -ForegroundColor Cyan
+$PkgJson = Get-Content (Join-Path $Root "package.json") -Raw | ConvertFrom-Json
+$AppVersion = $PkgJson.version
+
+Write-Host "[1/5] Building Companion PWA and Desktop Frontend (v$AppVersion)..." -ForegroundColor Cyan
 npm.cmd run build:all
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "[2/4] Building Pen Capture Trigger + Tauri Release Binary + MSI + NSIS Installers..." -ForegroundColor Cyan
+Write-Host "[2/5] Building Pen Capture Trigger + Tauri Release Binary + MSI + NSIS Installers..." -ForegroundColor Cyan
 cargo build --manifest-path (Join-Path $Root "src-tauri\capture-trigger\Cargo.toml") --release
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $HelperSrc = Join-Path $Root "src-tauri\capture-trigger\target\release\SunSyncCapture.exe"
@@ -39,47 +46,84 @@ Get-Process -Name "SunSync","StudyLensAI" -ErrorAction SilentlyContinue | Where-
 } | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 300
 
-# Preserve existing portable SQLite data across test rebuilds
+# Back up local portable SQLite data BEFORE touching release/ (restored in finally even on error!)
+$BackedUpData = $false
 if (Test-Path $PortableDataDir) {
     Copy-Item -Recurse -Force $PortableDataDir $TempDataBackup
+    $BackedUpData = $true
 }
 
-if (Test-Path $ReleaseDir) { Remove-Item -Recurse -Force $ReleaseDir }
-New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
+try {
+    if (Test-Path $ReleaseDir) { Remove-Item -Recurse -Force $ReleaseDir }
+    New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
 
-Write-Host "[3/4] Packaging Portable Build (Zero-Install)..." -ForegroundColor Cyan
-$ExeSrc = Join-Path $Root "src-tauri\target\release\study-lens-ai.exe"
-Copy-Item $ExeSrc (Join-Path $PortableDir "SunSync.exe")
-Copy-Item $HelperSrc (Join-Path $PortableDir "SunSyncCapture.exe")
-Set-Content -Path (Join-Path $PortableDir "portable.flag") -Value "Portable mode enabled: SQLite DB & settings stored in ./data/"
-Copy-Item -Recurse (Join-Path $Root "src-tauri\companion-dist") (Join-Path $PortableDir "companion-dist")
+    Write-Host "[3/5] Packaging Portable Build (Zero-Install, No User Data)..." -ForegroundColor Cyan
+    $ExeSrc = Join-Path $Root "src-tauri\target\release\study-lens-ai.exe"
+    Copy-Item $ExeSrc (Join-Path $PortableDir "SunSync.exe")
+    Copy-Item $HelperSrc (Join-Path $PortableDir "SunSyncCapture.exe")
+    Set-Content -Path (Join-Path $PortableDir "portable.flag") -Value "Portable mode enabled: SQLite DB & settings stored in ./data/"
+    Copy-Item -Recurse (Join-Path $Root "src-tauri\companion-dist") (Join-Path $PortableDir "companion-dist")
 
-# Wait briefly in case Windows Defender is scanning the newly copied binary
-Start-Sleep -Seconds 2
-$ZipPath = Join-Path $ReleaseDir "SunSync-Portable.zip"
-for ($attempt = 1; $attempt -le 5; $attempt++) {
-    try {
-        Compress-Archive -Path (Join-Path $PortableDir "*") -DestinationPath $ZipPath -Force -ErrorAction Stop
-        break
-    } catch {
-        if ($attempt -eq 5) { throw }
-        Start-Sleep -Seconds 2
+    # Wait briefly in case Windows Defender is scanning the newly copied binary
+    Start-Sleep -Seconds 2
+    $ZipPath = Join-Path $ReleaseDir "SunSync-Portable.zip"
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            Compress-Archive -Path (Join-Path $PortableDir "*") -DestinationPath $ZipPath -Force -ErrorAction Stop
+            break
+        } catch {
+            if ($attempt -eq 5) { throw }
+            Start-Sleep -Seconds 2
+        }
     }
-}
 
-# Restore user's local portable data after creating the clean shareable zip
-if (Test-Path $TempDataBackup) {
-    Move-Item -Force $TempDataBackup $PortableDataDir
-}
+    Write-Host "[4/5] Collecting MSI & NSIS Installers..." -ForegroundColor Cyan
+    $NsisFiles = Get-ChildItem (Join-Path $Root "src-tauri\target\release\bundle\nsis\*.exe") -ErrorAction SilentlyContinue
+    foreach ($f in $NsisFiles) {
+        Copy-Item $f.FullName (Join-Path $ReleaseDir "SunSync-Setup.exe")
+    }
+    $MsiFiles = Get-ChildItem (Join-Path $Root "src-tauri\target\release\bundle\msi\*.msi") -ErrorAction SilentlyContinue
+    foreach ($f in $MsiFiles) {
+        Copy-Item $f.FullName (Join-Path $ReleaseDir "SunSync.msi")
+    }
 
-Write-Host "[4/4] Collecting MSI & NSIS Installers..." -ForegroundColor Cyan
-$NsisFiles = Get-ChildItem (Join-Path $Root "src-tauri\target\release\bundle\nsis\*.exe") -ErrorAction SilentlyContinue
-foreach ($f in $NsisFiles) {
-    Copy-Item $f.FullName (Join-Path $ReleaseDir "SunSync-Setup.exe")
-}
-$MsiFiles = Get-ChildItem (Join-Path $Root "src-tauri\target\release\bundle\msi\*.msi") -ErrorAction SilentlyContinue
-foreach ($f in $MsiFiles) {
-    Copy-Item $f.FullName (Join-Path $ReleaseDir "SunSync.msi")
+    Write-Host "[5/5] Generating SHA-256 Checksums & Release Manifest..." -ForegroundColor Cyan
+    $ArtifactNames = @("SunSync-Portable.zip", "SunSync-Setup.exe", "SunSync.msi")
+    $ChecksumLines = @()
+    $ManifestArtifacts = @()
+    foreach ($name in $ArtifactNames) {
+        $full = Join-Path $ReleaseDir $name
+        if (Test-Path $full) {
+            $hash = (Get-FileHash -Path $full -Algorithm SHA256).Hash.ToLowerInvariant()
+            $len = (Get-Item $full).Length
+            $ChecksumLines += "$hash  $name"
+            $ManifestArtifacts += @{
+                name = $name
+                sizeBytes = $len
+                sha256 = $hash
+                signed = $false
+            }
+        }
+    }
+    Set-Content -Path (Join-Path $ReleaseDir "checksums.sha256") -Value ($ChecksumLines -join "`n") -Encoding UTF8
+
+    $GitCommit = (git rev-parse --short HEAD 2>$null)
+    $Manifest = @{
+        app = "SunSync"
+        version = $AppVersion
+        commit = $GitCommit
+        builtAtUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+        codeSigningNote = "Unsigned community build (no Authenticode certificate configured)"
+        artifacts = $ManifestArtifacts
+    }
+    $Manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $ReleaseDir "release-manifest.json") -Encoding UTF8
+} finally {
+    # Always restore user's local portable data after building the clean shareable zip
+    if ($BackedUpData -and (Test-Path $TempDataBackup)) {
+        New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
+        if (Test-Path $PortableDataDir) { Remove-Item -Recurse -Force $PortableDataDir }
+        Move-Item -Force $TempDataBackup $PortableDataDir
+    }
 }
 
 Write-Host "`nDone! Build artifacts ready in: $ReleaseDir" -ForegroundColor Green

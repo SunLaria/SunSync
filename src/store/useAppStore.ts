@@ -47,6 +47,12 @@ import {
 } from '@/services/ai/modelDiscovery';
 import { createAIProvider, streamWithPriorityFallback } from '@/services/ai/registry';
 import { classifyCompletedExchange } from '@/services/ai/router';
+import {
+  classifyFailureCategory,
+  estimateCostUsd,
+  estimateTokens,
+  recordUsageEntry,
+} from '@/services/ai/usageTracker';
 import type { ModelOption } from '@/services/ai/types';
 
 export interface RoutingNotice {
@@ -163,7 +169,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     port: 17842,
     lanIp: '127.0.0.1',
     url: 'http://127.0.0.1:17842',
+    pairingUrl: 'http://127.0.0.1:17842',
+    pairingExpiresAt: null,
     connectedClients: 0,
+    pairedDevicesCount: 0,
     pinEnabled: false,
     pin: null,
   },
@@ -745,6 +754,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       .catch(() => {});
 
     // 4. Stream AI response
+    const streamStartedAt = performance.now();
     let accumulated = '';
     let lastBroadcastAt = 0;
     let pendingDelta = '';
@@ -817,6 +827,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           },
         }
       );
+
+      // Record local-first usage estimate for cost/latency visibility
+      const inputToks = estimateTokens(displayContent) + attachments.length * 260;
+      const outputToks = estimateTokens(result.text);
+      void recordUsageEntry({
+        timestamp: Date.now(),
+        providerId: settings.activeProvider,
+        model: result.modelUsed || model,
+        latencyMs: Math.round(performance.now() - streamStartedAt),
+        measured: false,
+        inputTokens: inputToks,
+        outputTokens: outputToks,
+        estimatedCostUsd: estimateCostUsd(
+          settings.activeProvider,
+          result.modelUsed || model,
+          inputToks,
+          outputToks
+        ),
+        failureCategory: 'none',
+      });
 
       // If fallback succeeded on a working model, switch activeModel to it automatically!
       if (result.modelUsed && result.modelUsed !== settings.activeModel) {
@@ -939,6 +969,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         : err instanceof Error
           ? err.message
           : 'אירעה שגיאה בלתי צפויה בעת קבלת תשובה.';
+
+      void recordUsageEntry({
+        timestamp: Date.now(),
+        providerId: settings.activeProvider,
+        model,
+        latencyMs: Math.round(performance.now() - streamStartedAt),
+        measured: false,
+        inputTokens: estimateTokens(displayContent),
+        outputTokens: estimateTokens(accumulated),
+        estimatedCostUsd: 0,
+        failureCategory: isAbort ? 'cancelled' : classifyFailureCategory(0, errMsg || ''),
+      });
 
       const finalText = accumulated || (errMsg ? `⚠️ ${errMsg}` : '*(נעצר על ידי המשתמש)*');
       await tauriApi.dbUpdateMessageContent(assistantMsg.id, finalText).catch(() => {});

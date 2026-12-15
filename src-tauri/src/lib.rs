@@ -2,7 +2,9 @@ mod ai_proxy;
 mod capture;
 mod commands;
 mod companion_server;
+mod constants;
 mod db;
+mod diagnostics;
 mod oauth;
 mod pen_utils;
 mod secrets;
@@ -58,7 +60,7 @@ pub fn run() {
                 // Ignore duplicate autostart/minimized launches
             } else {
                 // App shortcut launched while already running: bring to screen & start a fresh New Chat
-                let _ = commands::show_main_panel(app.clone());
+                let _ = commands::show_main_panel(app.clone(), Some(true));
                 let _ = app.emit("app-shortcut-launched", ());
             }
         }))
@@ -95,8 +97,14 @@ pub fn run() {
             let companion_runtime = Arc::new(CompanionRuntime::new());
 
             let http_client = reqwest::Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(6))
-                .pool_idle_timeout(std::time::Duration::from_secs(60))
+                .connect_timeout(std::time::Duration::from_secs(
+                    constants::HTTP_CONNECT_TIMEOUT_SECS,
+                ))
+                .pool_idle_timeout(std::time::Duration::from_secs(
+                    constants::HTTP_POOL_IDLE_TIMEOUT_SECS,
+                ))
+                // Never auto-follow redirects on credential-bearing AI proxy requests
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .expect("Failed to build HTTP client");
 
@@ -109,10 +117,12 @@ pub fn run() {
                 pending_capture: Mutex::new(None),
                 capture_in_progress: AtomicBool::new(false),
                 oauth_refresh_lock: tokio::sync::Mutex::new(()),
+                active_oauth_servers: Mutex::new(HashMap::new()),
                 stream_cancels: Mutex::new(HashMap::new()),
                 companion: companion_runtime.clone(),
             };
 
+            diagnostics::record("info", "startup", "SunSync initialized cleanly");
             app.manage(app_state);
 
             // Position the main floating assistant panel: restore user's saved position/size if safely on-screen,
@@ -224,24 +234,33 @@ pub fn run() {
                 );
             }
 
-            // Auto-start Companion LAN Server if enabled in settings (default: enabled on port 17842)
+            // Secure-by-default: Companion LAN server is opt-in (false) on brand-new installations,
+            // while preserving explicit user opt-in ("true") on existing setups.
             let companion_enabled = database
                 .get_setting("companion_enabled")
                 .ok()
                 .flatten()
                 .map(|v| v == "true")
-                .unwrap_or(true);
+                .unwrap_or(false);
             let companion_port = database
                 .get_setting("companion_port")
                 .ok()
                 .flatten()
                 .and_then(|v| v.parse::<u16>().ok())
-                .unwrap_or(17842);
+                .unwrap_or(constants::COMPANION_DEFAULT_PORT);
             let companion_pin = database
                 .get_setting("companion_pin")
                 .ok()
                 .flatten()
                 .filter(|p| !p.trim().is_empty());
+
+            // Always spawn lightweight Wi-Fi / LAN IP monitor (no-op when Companion is off)
+            companion_server::spawn_network_watcher(
+                app.handle().clone(),
+                database.clone(),
+                companion_runtime.clone(),
+                companion_dist_dir.clone(),
+            );
 
             if companion_enabled {
                 let handle = app.handle().clone();
@@ -299,7 +318,7 @@ pub fn run() {
                 .tooltip("SunSync — AI Study Assistant & Live Companion")
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
                     "open" => {
-                        let _ = commands::show_main_panel(app_handle.clone());
+                        let _ = commands::show_main_panel(app_handle.clone(), Some(true));
                     }
                     "capture_region" => {
                         let _ = app_handle.emit("hotkey-capture-triggered", ());
@@ -311,7 +330,7 @@ pub fn run() {
                         let _ = commands::reset_main_panel_bounds(app_handle.clone());
                     }
                     "settings" => {
-                        let _ = commands::show_main_panel(app_handle.clone());
+                        let _ = commands::show_main_panel(app_handle.clone(), Some(true));
                         let _ = app_handle.emit("open-settings", ());
                     }
                     "quit" => {
@@ -374,7 +393,14 @@ pub fn run() {
             commands::companion_get_status,
             commands::companion_start,
             commands::companion_stop,
+            commands::companion_refresh_network,
+            commands::companion_list_sessions,
+            commands::companion_revoke_session,
+            commands::companion_revoke_all_sessions,
             commands::companion_broadcast_stream,
+            commands::diagnostics_export,
+            commands::db_export_conversations,
+            commands::db_check_integrity,
             commands::get_autostart_enabled,
             commands::set_autostart_enabled,
             commands::register_capture_hotkey,

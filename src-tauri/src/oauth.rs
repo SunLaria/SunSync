@@ -3,10 +3,13 @@ use chrono::Utc;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tiny_http::{Header, Response, Server};
 use url::Url;
 
+use crate::constants::{OAUTH_CALLBACK_TIMEOUT_SECS, OAUTH_HTTP_TIMEOUT_SECS};
 use crate::secrets;
 
 const GOOGLE_AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -65,10 +68,37 @@ fn escape_html(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+/// Registers a loopback OAuth callback server under `provider_key`, immediately unblocking
+/// any previous orphaned listener for that provider (single-flight cancellation).
+fn register_oauth_server(
+    registry: &Mutex<HashMap<String, Arc<Server>>>,
+    provider_key: &str,
+    server: Arc<Server>,
+) {
+    let mut map = registry.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(prev) = map.insert(provider_key.to_string(), server) {
+        prev.unblock();
+    }
+}
+
+fn unregister_oauth_server(
+    registry: &Mutex<HashMap<String, Arc<Server>>>,
+    provider_key: &str,
+    server: &Arc<Server>,
+) {
+    let mut map = registry.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(curr) = map.get(provider_key) {
+        if Arc::ptr_eq(curr, server) {
+            map.remove(provider_key);
+        }
+    }
+}
+
 /// Runs a complete native Desktop Google OAuth 2.0 PKCE flow using an ephemeral
 /// `http://127.0.0.1:<port>/callback` loopback server and opens the user's system browser.
 pub async fn start_google_oauth_flow(
     http: &reqwest::Client,
+    active_servers: &Mutex<HashMap<String, Arc<Server>>>,
     client_id: String,
     client_secret: Option<String>,
     open_browser: impl FnOnce(&str) -> Result<(), String>,
@@ -87,8 +117,11 @@ pub async fn start_google_oauth_flow(
     }
 
     // Bind an ephemeral loopback port on 127.0.0.1
-    let server = Server::http("127.0.0.1:0")
-        .map_err(|e| format!("Failed to start local OAuth callback server: {e}"))?;
+    let server = Arc::new(
+        Server::http("127.0.0.1:0")
+            .map_err(|e| format!("Failed to start local OAuth callback server: {e}"))?,
+    );
+    register_oauth_server(active_servers, "google", server.clone());
     let port = server
         .server_addr()
         .to_ip()
@@ -113,18 +146,22 @@ pub async fn start_google_oauth_flow(
         .append_pair("access_type", "offline")
         .append_pair("prompt", "consent");
 
-    open_browser(auth_url.as_str())?;
+    if let Err(e) = open_browser(auth_url.as_str()) {
+        unregister_oauth_server(active_servers, "google", &server);
+        return Err(e);
+    }
 
     // Wait up to 3 minutes for the loopback redirect in a blocking thread
     let expected_state = state.clone();
-    let auth_code = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let server_for_task = server.clone();
+    let wait_res = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(OAUTH_CALLBACK_TIMEOUT_SECS);
         loop {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
                 return Err("Google sign-in timed out after 3 minutes".to_string());
             }
-            match server.recv_timeout(remaining.min(Duration::from_secs(2))) {
+            match server_for_task.recv_timeout(remaining.min(Duration::from_secs(2))) {
                 Ok(Some(req)) => {
                     let full_url = format!("http://127.0.0.1:{port}{}", req.url());
                     let Ok(parsed) = Url::parse(&full_url) else {
@@ -183,7 +220,9 @@ pub async fn start_google_oauth_flow(
         }
     })
     .await
-    .map_err(|e| format!("OAuth task join error: {e}"))??;
+    .map_err(|e| format!("OAuth task join error: {e}"));
+    unregister_oauth_server(active_servers, "google", &server);
+    let auth_code = wait_res??;
 
     // Exchange authorization code for access + refresh tokens
     let mut form = vec![
@@ -360,13 +399,17 @@ struct OpenRouterKeyExchangeResponse {
 /// for the user's own personal OpenRouter API key, and stores it in Windows Credential Manager.
 pub async fn start_openrouter_oauth_flow<F>(
     http: &reqwest::Client,
+    active_servers: &Mutex<HashMap<String, Arc<Server>>>,
     open_browser: F,
 ) -> Result<bool, String>
 where
     F: FnOnce(&str) -> Result<(), String>,
 {
-    let server = Server::http("127.0.0.1:0")
-        .map_err(|e| format!("Failed to start local OAuth callback server: {e}"))?;
+    let server = Arc::new(
+        Server::http("127.0.0.1:0")
+            .map_err(|e| format!("Failed to start local OAuth callback server: {e}"))?,
+    );
+    register_oauth_server(active_servers, "openrouter", server.clone());
     let port = server
         .server_addr()
         .to_ip()
@@ -386,16 +429,20 @@ where
         .append_pair("code_challenge", &code_challenge)
         .append_pair("code_challenge_method", "S256");
 
-    open_browser(auth_url.as_str())?;
+    if let Err(e) = open_browser(auth_url.as_str()) {
+        unregister_oauth_server(active_servers, "openrouter", &server);
+        return Err(e);
+    }
 
-    let auth_code = tokio::task::spawn_blocking(move || -> Result<String, String> {
-        let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let server_for_task = server.clone();
+    let wait_res = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let deadline = std::time::Instant::now() + Duration::from_secs(OAUTH_CALLBACK_TIMEOUT_SECS);
         loop {
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
                 return Err("OpenRouter sign-in timed out after 3 minutes".to_string());
             }
-            match server.recv_timeout(remaining.min(Duration::from_secs(2))) {
+            match server_for_task.recv_timeout(remaining.min(Duration::from_secs(2))) {
                 Ok(Some(req)) => {
                     let full_url = format!("http://127.0.0.1:{port}{}", req.url());
                     let Ok(parsed) = Url::parse(&full_url) else {
@@ -446,12 +493,14 @@ where
         }
     })
     .await
-    .map_err(|e| format!("OAuth task error: {e}"))??;
+    .map_err(|e| format!("OAuth task error: {e}"));
+    unregister_oauth_server(active_servers, "openrouter", &server);
+    let auth_code = wait_res??;
 
     // Exchange authorization code for the user's personal OpenRouter API key
     let res = http
         .post("https://openrouter.ai/api/v1/auth/keys")
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(OAUTH_HTTP_TIMEOUT_SECS))
         .json(&serde_json::json!({
             "code": auth_code,
             "code_verifier": code_verifier,

@@ -3,8 +3,10 @@ import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AppRuntimeInfo,
   AttachmentRecord,
+  CompanionSessionRecord,
   CompanionStatus,
   ConversationRecord,
+  DiagnosticExport,
   GoogleAuthStatus,
   MessageRecord,
   NormalizedRegion,
@@ -48,7 +50,10 @@ export const tauriApi = {
       : Promise.resolve({ isPortable: false, dataDir: 'browser-preview', version: '1.0.0' }),
 
   // Window control
-  showMainPanel: () => (isTauriRuntime() ? invoke<void>('show_main_panel') : Promise.resolve()),
+  showMainPanel: (stealFocus?: boolean) =>
+    isTauriRuntime()
+      ? invoke<void>('show_main_panel', { stealFocus: stealFocus ?? true })
+      : Promise.resolve(),
   hideMainPanel: () => (isTauriRuntime() ? invoke<void>('hide_main_panel') : Promise.resolve()),
   minimizeMainPanel: () => (isTauriRuntime() ? invoke<void>('minimize_main_panel') : Promise.resolve()),
   toggleMainPanel: () => (isTauriRuntime() ? invoke<void>('toggle_main_panel') : Promise.resolve()),
@@ -193,15 +198,30 @@ export const tauriApi = {
           port: 17842,
           lanIp: '127.0.0.1',
           url: 'http://127.0.0.1:17842',
+          pairingUrl: 'http://127.0.0.1:17842',
+          pairingExpiresAt: null,
           connectedClients: 0,
+          pairedDevicesCount: 0,
           pinEnabled: false,
           pin: null,
         }),
   companionStart: (port: number, pin?: string): Promise<CompanionStatus> =>
     invoke('companion_start', { port, pin: pin || null }),
   companionStop: (): Promise<CompanionStatus> => invoke('companion_stop'),
+  companionRefreshNetwork: (): Promise<CompanionStatus> => invoke('companion_refresh_network'),
+  companionListSessions: (): Promise<CompanionSessionRecord[]> =>
+    isTauriRuntime() ? invoke('companion_list_sessions') : Promise.resolve([]),
+  companionRevokeSession: (sessionId: string): Promise<boolean> =>
+    invoke('companion_revoke_session', { sessionId }),
+  companionRevokeAllSessions: (): Promise<number> => invoke('companion_revoke_all_sessions'),
   companionBroadcast: (event: Record<string, unknown>) =>
     isTauriRuntime() ? invoke<void>('companion_broadcast_stream', { event }) : Promise.resolve(),
+
+  // Diagnostics & DB Maintenance
+  diagnosticsExport: (): Promise<DiagnosticExport> => invoke('diagnostics_export'),
+  dbExportConversations: (): Promise<string> => invoke('db_export_conversations'),
+  dbCheckIntegrity: (): Promise<boolean> =>
+    isTauriRuntime() ? invoke('db_check_integrity') : Promise.resolve(true),
 
   // Autostart & Hotkey
   getAutostartEnabled: () =>

@@ -1,0 +1,83 @@
+name: SunSync CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend-and-rust-tests:
+    name: Frontend Typecheck, Vitest, Builds & Rust Tests
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install frontend dependencies (lockfile)
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run frontend unit tests (Vitest)
+        run: npm test
+
+      - name: Build Desktop & Companion frontends
+        run: npm run build:all
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Run Rust unit & security tests
+        run: cargo test --lib --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Cargo Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+  windows-release-validation:
+    name: Windows Release Packaging (Portable + MSI + NSIS)
+    runs-on: windows-latest
+    needs: frontend-and-rust-tests
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Package Portable ZIP, NSIS & MSI + Checksums
+        shell: pwsh
+        run: ./scripts/package-release.ps1
+
+      - name: Verify expected release artifacts and checksums
+        shell: pwsh
+        run: |
+          $required = @("release/SunSync-Portable.zip", "release/SunSync-Setup.exe", "release/SunSync.msi", "release/checksums.sha256", "release/release-manifest.json")
+          foreach ($f in $required) {
+            if (-not (Test-Path $f)) { throw "Missing expected artifact: $f" }
+          }
+          Get-Content release/checksums.sha256

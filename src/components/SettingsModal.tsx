@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
 import {
   ArrowLeft,
   ArrowRight,
@@ -35,6 +34,8 @@ import type {
   ProviderId,
   QuickActionItem,
 } from '@shared/types';
+import { CompanionSecurityCard } from '@/features/settings/CompanionSecurityCard';
+import { DiagnosticsAndUsageCard } from '@/features/settings/DiagnosticsAndUsageCard';
 import { tauriApi } from '@/lib/tauri';
 import { getEffectiveModels } from '@/services/ai/modelDiscovery';
 import { findBestWorkingModel } from '@/services/ai/registry';
@@ -87,6 +88,7 @@ export const SettingsModal: React.FC = () => {
     googleAuth,
     refreshGoogleAuth,
     companionStatus,
+    setCompanionStatus,
     runtimeInfo,
   } = useAppStore();
 
@@ -109,8 +111,6 @@ export const SettingsModal: React.FC = () => {
     loading: false,
   });
   const testAbortRef = useRef<AbortController | null>(null);
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
-  const [copiedUrl, setCopiedUrl] = useState(false);
   const [portDraft, setPortDraft] = useState(String(settings.companionPort));
   const [pinDraft, setPinDraft] = useState(settings.companionPin);
 
@@ -156,17 +156,6 @@ export const SettingsModal: React.FC = () => {
         .catch(() => {});
     }
   }, [settingsOpen, settingsInitialTab]);
-
-  useEffect(() => {
-    if (!settingsOpen || !companionStatus.url) return;
-    QRCode.toDataURL(companionStatus.url, {
-      width: 180,
-      margin: 1,
-      color: { dark: '#0f172a', light: '#ffffff' },
-    })
-      .then(setQrDataUrl)
-      .catch(() => setQrDataUrl(''));
-  }, [settingsOpen, companionStatus.url]);
 
   const refreshSecretStatus = async () => {
     const keys = [
@@ -479,13 +468,6 @@ export const SettingsModal: React.FC = () => {
       companionPort: parsedPort,
       companionPin: pinDraft.trim(),
       companionEnabled: true,
-    });
-  };
-
-  const copyCompanionUrl = () => {
-    void copyTextToClipboard(companionStatus.url).then(() => {
-      setCopiedUrl(true);
-      setTimeout(() => setCopiedUrl(false), 1800);
     });
   };
 
@@ -1223,31 +1205,14 @@ export const SettingsModal: React.FC = () => {
                 />
               </div>
 
-              {companionStatus.running && (
-                <div className="mt-3 flex flex-col items-center gap-2.5 rounded-xl bg-surface p-3">
-                  {qrDataUrl && (
-                    <img
-                      src={qrDataUrl}
-                      alt="Companion QR"
-                      className="h-36 w-36 rounded-xl bg-white p-1.5 shadow"
-                    />
-                  )}
-                  <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-black/10 bg-surface-elevated px-2.5 py-1.5 dark:border-white/10">
-                    <code dir="ltr" className="truncate font-mono text-[11px] text-accent">
-                      {companionStatus.url}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={copyCompanionUrl}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent-soft px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent hover:text-white"
-                    >
-                      {copiedUrl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                      <span>{copiedUrl ? s.copied : s.copy}</span>
-                    </button>
-                  </div>
-                  <p className="text-center text-[11px] text-ink-secondary">{s.qrHint}</p>
-                </div>
-              )}
+              <CompanionSecurityCard
+                companionStatus={companionStatus}
+                onStatusUpdated={setCompanionStatus}
+                isHe={isHe}
+                copyLabel={s.copy}
+                copiedLabel={s.copied}
+                qrHint={s.qrHint}
+              />
             </div>
 
             {renderOutputDestinationPicker()}
@@ -1939,6 +1904,8 @@ export const SettingsModal: React.FC = () => {
                 />
               </div>
             </div>
+
+            <DiagnosticsAndUsageCard isHe={isHe} />
 
             <div className="rounded-2xl border border-black/10 bg-surface-elevated p-3.5 text-[11px] text-ink-secondary shadow-sm dark:border-white/[0.08]">
               <div className="font-semibold text-ink">

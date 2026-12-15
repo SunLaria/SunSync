@@ -110,9 +110,37 @@ export interface CompanionStatus {
   port: number;
   lanIp: string;
   url: string;
+  /** Short-lived single-use QR pairing URL (`/?pair=<code>`) */
+  pairingUrl: string;
+  pairingExpiresAt?: number | null;
   connectedClients: number;
+  pairedDevicesCount: number;
   pinEnabled: boolean;
   pin?: string | null;
+}
+
+export interface CompanionSessionRecord {
+  id: string;
+  deviceLabel: string;
+  createdAt: number;
+  expiresAt: number;
+  lastSeenAt: number;
+}
+
+export interface DiagnosticExport {
+  app: string;
+  version: string;
+  os: string;
+  arch: string;
+  isPortable: boolean;
+  exportedAt: string;
+  dbIntegrityOk: boolean;
+  entries: Array<{
+    timestamp: string;
+    level: string;
+    category: string;
+    message: string;
+  }>;
 }
 
 export interface AppRuntimeInfo {
@@ -268,7 +296,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   systemPrompt: DEFAULT_SYSTEM_PROMPT_HE,
   quickActions: DEFAULT_QUICK_ACTIONS,
   followUpChips: DEFAULT_FOLLOWUP_CHIPS_HE,
-  companionEnabled: true,
+  // Secure-by-default: Companion LAN exposure is opt-in on brand-new installations
+  companionEnabled: false,
   companionPort: 17842,
   companionPin: '',
   companionPcBehavior: 'both',

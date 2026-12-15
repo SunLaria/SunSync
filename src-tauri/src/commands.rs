@@ -10,7 +10,8 @@ use tauri_plugin_opener::OpenerExt;
 use crate::ai_proxy::{self, ProxyRequest, ProxySimpleResponse};
 use crate::capture::{self, CaptureSessionPayload, NormalizedRegion, ProcessedScreenshot};
 use crate::companion_server::{self, CompanionStatus};
-use crate::db::{AttachmentRecord, ConversationRecord, MessageRecord};
+use crate::db::{AttachmentRecord, CompanionSessionRecord, ConversationRecord, MessageRecord};
+use crate::diagnostics::{self, DiagnosticExport};
 use crate::oauth::{self, GoogleAuthStatus};
 use crate::pen_utils::{self, PenHardwareInfo, PenSetupResult};
 use crate::secrets;
@@ -51,11 +52,12 @@ pub fn get_app_runtime_info(state: State<'_, AppState>) -> AppRuntimeInfo {
 // ============================================================================
 
 #[tauri::command]
-pub fn show_main_panel(app: AppHandle) -> Result<(), String> {
+pub fn show_main_panel(app: AppHandle, steal_focus: Option<bool>) -> Result<(), String> {
     let app_clone = app.clone();
+    let allow_steal = steal_focus.unwrap_or(true);
     let _ = app.run_on_main_thread(move || {
         if let Some(win) = app_clone.get_webview_window("main") {
-            window_utils::force_show_above_fullscreen(&win);
+            window_utils::force_show_above_fullscreen(&win, allow_steal);
             let _ = app_clone.emit("panel-animate-open", ());
         }
     });
@@ -84,7 +86,7 @@ pub fn toggle_main_panel(app: AppHandle) -> Result<(), String> {
         if win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false) {
             let _ = app.emit("panel-request-close", ());
         } else {
-            show_main_panel(app)?;
+            show_main_panel(app, Some(true))?;
         }
     }
     Ok(())
@@ -130,7 +132,7 @@ pub fn reset_main_panel_bounds(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         window_utils::position_main_panel_dock(&win, &saved_dock)?;
-        window_utils::force_show_above_fullscreen(&win);
+        window_utils::force_show_above_fullscreen(&win, true);
         let _ = app.emit("panel-animate-open", ());
     }
     Ok(())
@@ -294,7 +296,7 @@ pub async fn capture_full_virtual_screen(
     .map_err(|e| format!("Full capture thread error: {e}"))??;
 
     if open_pc_panel {
-        show_main_panel(app.clone())?;
+        show_main_panel(app.clone(), Some(true))?;
     }
 
     let _ = app.emit(
@@ -361,7 +363,9 @@ pub async fn complete_region_capture(
     }
 
     if open_pc_panel || custom_mode {
-        show_main_panel(app.clone())?;
+        // When showing after a Quick Action (non-custom), avoid stealing foreground focus
+        // from fullscreen YouTube/Zoom so the Windows Taskbar stays hidden!
+        show_main_panel(app.clone(), Some(custom_mode))?;
     }
 
     Ok(())
@@ -404,11 +408,17 @@ pub async fn google_oauth_sign_in(
     client_id: String,
     client_secret: Option<String>,
 ) -> Result<GoogleAuthStatus, String> {
-    oauth::start_google_oauth_flow(&state.http_client, client_id, client_secret, |url| {
-        app.opener()
-            .open_url(url, None::<&str>)
-            .map_err(|e| format!("Failed to open browser: {e}"))
-    })
+    oauth::start_google_oauth_flow(
+        &state.http_client,
+        &state.active_oauth_servers,
+        client_id,
+        client_secret,
+        |url| {
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|e| format!("Failed to open browser: {e}"))
+        },
+    )
     .await
 }
 
@@ -428,12 +438,16 @@ pub async fn openrouter_oauth_sign_in(
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
     let app_clone = app.clone();
-    oauth::start_openrouter_oauth_flow(&state.http_client, move |url| {
-        app_clone
-            .opener()
-            .open_url(url, None::<&str>)
-            .map_err(|e| format!("Failed to open system browser: {e}"))
-    })
+    oauth::start_openrouter_oauth_flow(
+        &state.http_client,
+        &state.active_oauth_servers,
+        move |url| {
+            app_clone
+                .opener()
+                .open_url(url, None::<&str>)
+                .map_err(|e| format!("Failed to open system browser: {e}"))
+        },
+    )
     .await
 }
 
@@ -603,7 +617,7 @@ pub fn db_move_messages_to_new_chat(
 
 #[tauri::command]
 pub fn companion_get_status(state: State<'_, AppState>) -> CompanionStatus {
-    companion_server::get_status(&state.companion)
+    companion_server::get_status(&state.companion, Some(&state.db))
 }
 
 #[tauri::command]
@@ -629,8 +643,63 @@ pub async fn companion_stop(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<CompanionStatus, String> {
-    companion_server::stop_server(&state.companion, &app).await;
-    Ok(companion_server::get_status(&state.companion))
+    companion_server::stop_server(&state.companion, &app, Some(&state.db)).await;
+    Ok(companion_server::get_status(&state.companion, Some(&state.db)))
+}
+
+#[tauri::command]
+pub async fn companion_refresh_network(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CompanionStatus, String> {
+    companion_server::refresh_network_and_qr(
+        app,
+        state.db.clone(),
+        state.companion.clone(),
+        state.companion_dist_dir.clone(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn companion_list_sessions(
+    state: State<'_, AppState>,
+) -> Result<Vec<CompanionSessionRecord>, String> {
+    companion_server::list_sessions(&state.db)
+}
+
+#[tauri::command]
+pub fn companion_revoke_session(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<bool, String> {
+    companion_server::revoke_session(&state.db, &state.companion, &app, &session_id)
+}
+
+#[tauri::command]
+pub fn companion_revoke_all_sessions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    companion_server::revoke_all_sessions(&state.db, &state.companion, &app)
+}
+
+#[tauri::command]
+pub fn diagnostics_export(state: State<'_, AppState>) -> DiagnosticExport {
+    let schema_ok = state.db.schema_version().unwrap_or(0) >= crate::constants::DB_SCHEMA_VERSION;
+    let db_ok = state.db.check_integrity().unwrap_or(false) && schema_ok;
+    diagnostics::build_export(state.is_portable, db_ok)
+}
+
+#[tauri::command]
+pub fn db_export_conversations(state: State<'_, AppState>) -> Result<String, String> {
+    state.db.export_conversations_json()
+}
+
+#[tauri::command]
+pub fn db_check_integrity(state: State<'_, AppState>) -> Result<bool, String> {
+    state.db.check_integrity()
 }
 
 #[tauri::command]

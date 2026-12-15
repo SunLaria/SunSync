@@ -18,6 +18,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react';
+import { isSafeExternalUrl } from '@shared/constants';
 import { STRINGS } from '@shared/i18n';
 import type { ProviderId } from '@shared/types';
 import { isTauriRuntime, tauriApi } from '@/lib/tauri';
@@ -104,6 +105,7 @@ export const OnboardingWizard: React.FC = () => {
   }, [step, choice, googleMode, apiKey]);
 
   const openExternal = async (url: string) => {
+    if (!isSafeExternalUrl(url)) return;
     if (isTauriRuntime()) {
       await openUrl(url).catch(() => window.open(url, '_blank'));
     } else {

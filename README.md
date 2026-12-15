@@ -83,22 +83,52 @@ Download the latest release from the **[Releases](../../releases)** page — ava
 
 ---
 
-### 🛠️ Build from Source
+### 🔐 Security, Privacy & Companion Pairing
 
-**Prerequisites:** [Node.js 20+](https://nodejs.org/), [Rust](https://rustup.rs/), and Windows C++ Build Tools.
+- **Local-First Architecture:** All conversation history and screenshots are stored locally in SQLite (WAL mode). Zero telemetry, zero mandatory cloud servers.
+- **Credential Isolation:** API keys and Google OAuth tokens are stored exclusively in **Windows Credential Manager** and never leave the Rust backend (`ai_proxy.rs` enforces provider-to-host allowlists and blocks HTTP redirects).
+- **Secure-by-Default LAN Companion:** Disabled by default on fresh installs. Enabling Companion in **Settings -> Companion** generates a short-lived, single-use cryptographic QR pairing code (`POST /api/pair`) exchanged for a revocable SHA-256-hashed session token. Manage and revoke paired devices anytime in Settings. Automatic Wi-Fi detection restarts the server and refreshes the QR when your network changes.
+- **Portable Mode Note:** Portable builds store chats/settings in `./data/studylens.db`, while API keys remain safely in the host PC's Windows Credential Manager (moving the folder never exports your keys).
+
+See [SECURITY.md](SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), and [docs/PRIVACY_AND_DATA_FLOW.md](docs/PRIVACY_AND_DATA_FLOW.md) for full details.
+
+---
+
+### 🛠️ Build & Test from Source
+
+**Prerequisites:** Windows 10/11 (x64), [Node.js 20+](https://nodejs.org/), [Rust](https://rustup.rs/), and Windows C++ Build Tools.
 
 ```powershell
-# 1. Install dependencies
-npm install
+# 1. Install dependencies from lockfile
+npm ci
 
-# 2. Run in development mode
+# 2. Run type checking, Vitest frontend tests, and Rust security/unit tests
+npx tsc --noEmit
+npm test
+cargo test --lib --manifest-path src-tauri/Cargo.toml
+
+# 3. Run in development mode
+npm run build:companion
 npm run tauri dev
 
-# 3. Build BOTH Portable (.zip) and Windows Installers (.exe + .msi)
+# 4. Build BOTH Portable (.zip) and Windows Installers (.exe + .msi) + SHA-256 checksums
 powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1
 ```
 
-Build outputs are collected automatically inside `./release/`.
+Build outputs (`SunSync-Setup.exe`, `SunSync.msi`, `SunSync-Portable.zip`, `checksums.sha256`, `release-manifest.json`) are collected automatically inside `./release/`.
+
+---
+
+### 🔧 Troubleshooting
+
+- **Companion not connecting after switching Wi-Fi:** SunSync automatically detects Wi-Fi changes within ~4 seconds and restarts the Companion server. You can also click **Refresh QR & Network** in **Settings -> Companion** and re-scan.
+- **Window lost off-screen after disconnecting a monitor:** Right-click the SunSync tray icon and select **Reset Window Position**.
+- **Exporting diagnostics / backups:** Open **Settings -> Usage & Diagnostics** to run SQLite integrity checks, export all chats as JSON, or copy a redacted diagnostic report (automatically stripped of keys, tokens, and screenshots).
+- **More documentation:** [Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Database Migrations](docs/DATABASE_MIGRATIONS.md) · [Release Process](docs/RELEASE_PROCESS.md) · [Known Limitations](docs/KNOWN_LIMITATIONS.md) · [Production Readiness Report](docs/PRODUCTION_READINESS_REPORT.md)
+
+### 📄 License Status
+
+No `LICENSE` file has been applied yet pending repository owner selection (recommended options: **MIT** for maximum open-source adoption, **Apache-2.0** for explicit patent grants, or **GPL-3.0** to keep derivatives open-source). All third-party Rust and npm dependencies are open-source (MIT / Apache-2.0 / BSD / ISC).
 
 ---
 

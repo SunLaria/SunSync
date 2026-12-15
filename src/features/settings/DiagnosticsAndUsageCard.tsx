@@ -1,0 +1,146 @@
+import React, { useEffect, useState } from 'react';
+import { Activity, CheckCircle2, Download, FileJson, ShieldCheck } from 'lucide-react';
+import { tauriApi } from '@/lib/tauri';
+import { loadUsageEntries, summarizeUsage, type UsageSummary } from '@/services/ai/usageTracker';
+
+interface DiagnosticsAndUsageCardProps {
+  isHe: boolean;
+}
+
+function downloadJsonFile(filename: string, content: string) {
+  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = ({ isHe }) => {
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [dbOk, setDbOk] = useState<boolean | null>(null);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    loadUsageEntries()
+      .then((entries) => setUsage(summarizeUsage(entries)))
+      .catch(() => {});
+    tauriApi
+      .dbCheckIntegrity()
+      .then(setDbOk)
+      .catch(() => setDbOk(null));
+  }, []);
+
+  const handleExportDiagnostics = async () => {
+    try {
+      const diag = await tauriApi.diagnosticsExport();
+      downloadJsonFile(
+        `sunsync-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
+        JSON.stringify(diag, null, 2)
+      );
+      setExportMsg(
+        isHe
+          ? 'קובץ האבחון יוצא (ללא מפתחות, טוקנים, צילומי מסך או תוכן שיחות).'
+          : 'Redacted diagnostics exported (no keys, tokens, screenshots, or chats).'
+      );
+      setTimeout(() => setExportMsg(null), 4000);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleExportConversations = async () => {
+    try {
+      const json = await tauriApi.dbExportConversations();
+      downloadJsonFile(
+        `sunsync-chats-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        json
+      );
+      setExportMsg(
+        isHe ? 'גיבוי כל השיחות יוצא בהצלחה לקובץ JSON.' : 'Conversation backup exported to JSON.'
+      );
+      setTimeout(() => setExportMsg(null), 4000);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-semibold text-ink">
+          <Activity className="h-4 w-4 text-accent" />
+          <span>{isHe ? 'שימוש מקומי, גיבוי ואבחון' : 'Local Usage, Backup & Diagnostics'}</span>
+        </div>
+        {dbOk !== null && (
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+              dbOk
+                ? 'bg-emerald-500/15 text-emerald-400'
+                : 'bg-rose-500/15 text-rose-400'
+            }`}
+          >
+            <CheckCircle2 className="h-3 w-3" />
+            <span>{dbOk ? (isHe ? 'DB תקין' : 'DB Healthy') : isHe ? 'שגיאת DB' : 'DB Issue'}</span>
+          </span>
+        )}
+      </div>
+
+      {usage && (
+        <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-surface p-2.5 text-center">
+          <div>
+            <div className="text-[10px] text-ink-muted">{isHe ? 'בקשות היום' : 'Today'}</div>
+            <div className="text-sm font-bold text-ink">{usage.todayRequests}</div>
+          </div>
+          <div>
+            <div className="text-[10px] text-ink-muted">{isHe ? 'החודש' : 'This Month'}</div>
+            <div className="text-sm font-bold text-ink">{usage.monthRequests}</div>
+          </div>
+          <div>
+            <div className="text-[10px] text-ink-muted">{isHe ? 'עלות משוערת' : 'Est. Cost'}</div>
+            <div dir="ltr" className="text-sm font-bold text-ink">
+              ${usage.monthEstimatedCostUsd.toFixed(3)}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={handleExportConversations}
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-black/10 bg-surface px-2.5 py-2 text-[11px] font-medium text-ink transition hover:border-accent hover:text-accent dark:border-white/10"
+        >
+          <FileJson className="h-3.5 w-3.5" />
+          <span>{isHe ? 'גיבוי שיחות (JSON)' : 'Export Chats (JSON)'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleExportDiagnostics}
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-black/10 bg-surface px-2.5 py-2 text-[11px] font-medium text-ink transition hover:border-accent hover:text-accent dark:border-white/10"
+        >
+          <Download className="h-3.5 w-3.5" />
+          <span>{isHe ? 'ייצוא אבחון מסונן' : 'Export Diagnostics'}</span>
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1.5 text-[10.5px] text-ink-muted">
+        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+        <span>
+          {isHe
+            ? '100% מקומי — ללא טלמטריה חיצונית. הערכות העלות משוערות בלבד.'
+            : '100% local — zero external telemetry. Cost figures are local estimates only.'}
+        </span>
+      </div>
+
+      {exportMsg && (
+        <div className="rounded-lg bg-emerald-500/15 px-2.5 py-1.5 text-[11px] text-emerald-400">
+          {exportMsg}
+        </div>
+      )}
+    </div>
+  );
+};

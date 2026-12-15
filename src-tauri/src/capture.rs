@@ -254,3 +254,43 @@ pub fn crop_and_compress(
     let cropped = imageops::crop_imm(&captured.image, x, y, w, h).to_image();
     compress_in_memory(DynamicImage::ImageRgba8(cropped), max_dimension, 84)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::RgbaImage;
+
+    #[test]
+    fn crop_and_compress_clamps_normalized_coords_and_rejects_tiny_regions() {
+        let img = RgbaImage::from_pixel(200, 100, image::Rgba([24, 60, 180, 255]));
+        let screen = CapturedVirtualScreen {
+            image: img,
+            bounds: VirtualScreenBounds {
+                x: -200,
+                y: 0,
+                width: 200,
+                height: 100,
+            },
+            monitors: vec![],
+        };
+
+        let tiny = NormalizedRegion {
+            x: 0.1,
+            y: 0.1,
+            width: 0.01,
+            height: 0.01,
+        };
+        assert!(crop_and_compress(&screen, tiny, 1600).is_err());
+
+        let clamped = NormalizedRegion {
+            x: 0.5,
+            y: 0.5,
+            width: 1.5,
+            height: 1.5,
+        };
+        let shot = crop_and_compress(&screen, clamped, 1600).unwrap();
+        assert_eq!(shot.width, 100);
+        assert_eq!(shot.height, 50);
+        assert!(!shot.data_base64.is_empty());
+    }
+}

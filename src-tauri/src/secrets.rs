@@ -101,3 +101,23 @@ pub fn resolve_secret_placeholders(input: &str) -> Result<String, String> {
     output.push_str(&input[cursor..]);
     Ok(output)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_invalid_secret_keys_and_non_allowlisted_placeholders() {
+        assert!(validate_key("").is_err());
+        assert!(validate_key("bad key!").is_err());
+        assert!(validate_key("gemini_api_key").is_ok());
+
+        // Refresh tokens and client secrets MUST NEVER be substituted in AI proxy placeholders
+        assert!(resolve_secret_placeholders("Bearer {{SECRET:google_oauth_refresh_token}}").is_err());
+        assert!(resolve_secret_placeholders("{{SECRET:google_oauth_client_secret}}").is_err());
+        assert_eq!(
+            resolve_secret_placeholders("no placeholders here").unwrap(),
+            "no placeholders here"
+        );
+    }
+}
