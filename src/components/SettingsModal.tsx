@@ -1458,18 +1458,47 @@ export const SettingsModal: React.FC = () => {
               {settings.autoHideEnabled && (
                 <div className="flex items-center justify-between rounded-xl bg-surface px-3 py-2 text-[11px]">
                   <span className="text-ink-secondary">{s.autoHideSeconds}</span>
-                  <input
-                    type="number"
-                    min={4}
-                    max={120}
-                    value={settings.autoHideSeconds}
-                    onChange={(e) =>
-                      updateSettings({
-                        autoHideSeconds: Math.max(4, Math.min(120, Number(e.target.value) || 12)),
-                      })
-                    }
-                    className="w-20 rounded-lg border border-black/10 bg-surface-elevated px-2 py-1 text-center text-ink dark:border-white/10"
-                  />
+                  <div
+                    dir="ltr"
+                    className="inline-flex items-center gap-1 rounded-lg border border-black/10 bg-surface-elevated p-0.5 dark:border-white/10"
+                  >
+                    <button
+                      type="button"
+                      disabled={settings.autoHideSeconds <= 4}
+                      onClick={() =>
+                        updateSettings({
+                          autoHideSeconds: Math.max(4, settings.autoHideSeconds - 1),
+                        })
+                      }
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-xs font-semibold text-ink-secondary transition hover:bg-black/5 hover:text-ink disabled:opacity-35 dark:hover:bg-white/10"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={4}
+                      max={120}
+                      value={settings.autoHideSeconds}
+                      onChange={(e) =>
+                        updateSettings({
+                          autoHideSeconds: Math.max(4, Math.min(120, Number(e.target.value) || 12)),
+                        })
+                      }
+                      className="w-10 bg-transparent text-center font-mono text-xs text-ink focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={settings.autoHideSeconds >= 120}
+                      onClick={() =>
+                        updateSettings({
+                          autoHideSeconds: Math.min(120, settings.autoHideSeconds + 1),
+                        })
+                      }
+                      className="flex h-6 w-6 items-center justify-center rounded-md text-xs font-semibold text-ink-secondary transition hover:bg-black/5 hover:text-ink disabled:opacity-35 dark:hover:bg-white/10"
+                    >
+                      +
+                    </button>
+                  </div>
                 </div>
               )}
 

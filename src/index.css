@@ -6,6 +6,7 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
   --bg-surface: rgba(248, 250, 255, 0.9);
   --bg-elevated: rgba(255, 255, 255, 0.72);
   --bg-subtle: rgba(15, 23, 42, 0.05);
@@ -18,6 +19,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --bg-surface: rgba(15, 19, 31, 0.86);
   --bg-elevated: rgba(255, 255, 255, 0.055);
   --bg-subtle: rgba(255, 255, 255, 0.08);
@@ -76,6 +78,16 @@ label:has(input) {
 
 button:disabled {
   cursor: not-allowed;
+}
+
+/* Remove harsh white Chromium spin-button box on number inputs */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
 }
 
 /* Prevents accidental blue text highlighting when scrolling the chat with a stylus/pen */
