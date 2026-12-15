@@ -25,9 +25,10 @@
         "transparent": true,
         "shadow": false,
         "alwaysOnTop": true,
-        "skipTaskbar": false,
+        "skipTaskbar": true,
         "dragDropEnabled": false,
-        "visible": false
+        "visible": false,
+        "focus": false
       },
       {
         "label": "overlay",
@@ -42,7 +43,7 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "visible": false,
-        "focus": true
+        "focus": false
       }
     ],
     "security": {

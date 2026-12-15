@@ -514,14 +514,20 @@ export const SettingsModal: React.FC = () => {
 
   const BackIcon = t.dir === 'rtl' ? ArrowRight : ArrowLeft;
 
-  const tabs: Array<{ id: TabId; label: string; icon: React.ComponentType<{ className?: string }>; badge?: boolean }> = [
+  const tabs: Array<{
+    id: TabId;
+    label: string;
+    shortLabel?: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: boolean;
+  }> = [
     { id: 'providers', label: s.tabs.providers, icon: Sparkles },
     { id: 'companion', label: s.tabs.companion, icon: Smartphone },
-    { id: 'capture', label: s.tabs.capture, icon: Camera },
+    { id: 'capture', label: s.tabs.capture, shortLabel: isHe ? 'לכידה' : 'Capture', icon: Camera },
     ...(penDetected
       ? [{ id: 'pen' as const, label: isHe ? 'עט' : 'Pen', icon: PenTool, badge: true }]
       : []),
-    { id: 'general', label: s.tabs.general, icon: Sliders },
+    { id: 'general', label: s.tabs.general, shortLabel: isHe ? 'כללי' : 'General', icon: Sliders },
   ];
 
   // Shared gorgeous Default Post-Selection Action Selector (used in both Pen & Capture tabs!)
@@ -682,24 +688,44 @@ export const SettingsModal: React.FC = () => {
         </div>
       </div>
 
-      {/* Modern Segmented Tabs */}
-      <div className="flex shrink-0 gap-1 border-b border-black/10 bg-surface-elevated/60 px-2.5 py-2 dark:border-white/10">
+      {/* Modern Segmented Tabs (responsive: min-w-0 prevents overflow; last tab collapses to icon when narrow) */}
+      <div className="flex shrink-0 gap-1 overflow-hidden border-b border-black/10 bg-surface-elevated/60 px-2 py-2 dark:border-white/10">
         {tabs.map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;
+          const isGeneral = item.id === 'general';
+          const isCapture = item.id === 'capture';
           return (
             <button
               key={item.id}
               type="button"
+              title={item.label}
+              aria-label={item.label}
               onClick={() => setTab(item.id)}
-              className={`relative flex flex-1 items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-medium transition ${
+              className={`relative flex min-w-0 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition ${
+                isGeneral
+                  ? 'shrink-0 px-2.5 min-[450px]:flex-1 min-[450px]:px-1.5'
+                  : 'flex-1 px-1.5'
+              } ${
                 active
                   ? 'bg-gradient-to-r from-indigo-500 to-violet-500 text-white shadow-sm'
                   : 'text-ink-secondary hover:bg-black/5 dark:hover:bg-white/5'
               }`}
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{item.label}</span>
+              {isGeneral ? (
+                <span className="hidden truncate min-[450px]:inline">
+                  <span className="min-[520px]:hidden">{item.shortLabel}</span>
+                  <span className="hidden min-[520px]:inline">{item.label}</span>
+                </span>
+              ) : isCapture && item.shortLabel ? (
+                <span className="truncate">
+                  <span className="min-[490px]:hidden">{item.shortLabel}</span>
+                  <span className="hidden min-[490px]:inline">{item.label}</span>
+                </span>
+              ) : (
+                <span className="truncate">{item.label}</span>
+              )}
               {item.badge && !active && (
                 <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
               )}

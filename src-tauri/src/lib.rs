@@ -60,7 +60,7 @@ pub fn run() {
                 // Ignore duplicate autostart/minimized launches
             } else {
                 // App shortcut launched while already running: bring to screen & start a fresh New Chat
-                let _ = commands::show_main_panel(app.clone(), Some(true));
+                let _ = commands::show_main_panel(app.clone(), Some(false));
                 let _ = app.emit("app-shortcut-launched", ());
             }
         }))
@@ -76,6 +76,10 @@ pub fn run() {
                 .app_data_dir()
                 .unwrap_or_else(|_| PathBuf::from("."));
             let (data_dir, is_portable) = db::resolve_data_dir(default_data_dir);
+            diagnostics::init_log_file(&data_dir);
+            std::panic::set_hook(Box::new(|info| {
+                diagnostics::record("error", "panic", format!("Unhandled panic: {info}"));
+            }));
             let database = Arc::new(
                 Database::open(&data_dir).expect("Failed to initialize SunSync SQLite database"),
             );
@@ -139,6 +143,7 @@ pub fn run() {
                 .and_then(|raw| serde_json::from_str::<window_utils::SavedWindowBounds>(&raw).ok());
 
             if let Some(main_win) = app.get_webview_window("main") {
+                window_utils::install_fullscreen_overlay_subclass(&main_win, false);
                 let restored = saved_bounds
                     .map(|b| window_utils::restore_saved_window_bounds(&main_win, b))
                     .unwrap_or(false);
@@ -166,7 +171,7 @@ pub fn run() {
                         });
                     }
                 } else {
-                    let _ = main_win.show();
+                    window_utils::force_show_above_fullscreen(&main_win, false);
                 }
 
                 // Debounce persisting custom position & size (400ms on background thread — zero UI drag stutter!)
@@ -178,7 +183,7 @@ pub fn run() {
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
-                        let _ = win_clone.hide();
+                        window_utils::hide_main_panel_cleanly(&win_clone);
                     }
                     WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                         if let Some(bounds) = window_utils::read_current_window_bounds(&win_clone) {
@@ -209,6 +214,7 @@ pub fn run() {
 
             // Ensure overlay window starts hidden with explicit transparent clear color
             if let Some(overlay) = app.get_webview_window("overlay") {
+                window_utils::install_fullscreen_overlay_subclass(&overlay, true);
                 let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
                 let _ = overlay.hide();
             }
@@ -318,7 +324,7 @@ pub fn run() {
                 .tooltip("SunSync — AI Study Assistant & Live Companion")
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
                     "open" => {
-                        let _ = commands::show_main_panel(app_handle.clone(), Some(true));
+                        let _ = commands::show_main_panel(app_handle.clone(), Some(false));
                     }
                     "capture_region" => {
                         let _ = app_handle.emit("hotkey-capture-triggered", ());
@@ -330,7 +336,7 @@ pub fn run() {
                         let _ = commands::reset_main_panel_bounds(app_handle.clone());
                     }
                     "settings" => {
-                        let _ = commands::show_main_panel(app_handle.clone(), Some(true));
+                        let _ = commands::show_main_panel(app_handle.clone(), Some(false));
                         let _ = app_handle.emit("open-settings", ());
                     }
                     "quit" => {
@@ -360,6 +366,8 @@ pub fn run() {
             commands::get_app_runtime_info,
             commands::show_main_panel,
             commands::hide_main_panel,
+            commands::activate_main_panel_for_input,
+            commands::return_to_fullscreen_hud,
             commands::minimize_main_panel,
             commands::toggle_main_panel,
             commands::set_exclude_from_capture,

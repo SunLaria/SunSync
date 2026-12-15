@@ -66,17 +66,45 @@ pub fn show_main_panel(app: AppHandle, steal_focus: Option<bool>) -> Result<(), 
 
 #[tauri::command]
 pub fn hide_main_panel(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.hide();
-    }
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_clone.get_webview_window("main") {
+            window_utils::hide_main_panel_cleanly(&win);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn activate_main_panel_for_input(app: AppHandle) -> Result<(), String> {
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_clone.get_webview_window("main") {
+            window_utils::activate_main_panel_for_input(&win);
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn return_to_fullscreen_hud(app: AppHandle) -> Result<(), String> {
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_clone.get_webview_window("main") {
+            window_utils::return_to_fullscreen_hud_if_needed(&win);
+        }
+    });
     Ok(())
 }
 
 #[tauri::command]
 pub fn minimize_main_panel(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.minimize();
-    }
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_clone.get_webview_window("main") {
+            window_utils::minimize_main_panel_smart(&win);
+        }
+    });
     Ok(())
 }
 
@@ -86,7 +114,8 @@ pub fn toggle_main_panel(app: AppHandle) -> Result<(), String> {
         if win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false) {
             let _ = app.emit("panel-request-close", ());
         } else {
-            show_main_panel(app, Some(true))?;
+            // Smart Hybrid: focuses normally on desktop, floats non-activating over fullscreen YouTube/Zoom
+            show_main_panel(app, Some(false))?;
         }
     }
     Ok(())
@@ -178,12 +207,30 @@ pub async fn start_region_capture(
     }
     let _capture_guard = CaptureGuard(&state.capture_in_progress);
 
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.hide();
-    }
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.hide();
-    }
+    // Remember external foreground window before hiding/showing overlays
+    window_utils::remember_external_foreground();
+    diagnostics::record("info", "capture", "start_region_capture begin");
+
+    // Hide any currently visible HUD synchronously via Win32 SW_HIDE (keeps WebView2 hot & synced)
+    let (hide_tx, hide_rx) = tokio::sync::oneshot::channel::<bool>();
+    let app_hide = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let mut had_visible = false;
+        if let Some(overlay) = app_hide.get_webview_window("overlay") {
+            if overlay.is_visible().unwrap_or(false) {
+                had_visible = true;
+            }
+            window_utils::hide_overlay_cleanly(&overlay);
+        }
+        if let Some(main_win) = app_hide.get_webview_window("main") {
+            if main_win.is_visible().unwrap_or(false) {
+                had_visible = true;
+                window_utils::hide_main_panel_cleanly(&main_win);
+            }
+        }
+        let _ = hide_tx.send(had_visible);
+    });
+    let had_visible_window = hide_rx.await.unwrap_or(false);
 
     // Resolve freeze preference (explicit arg or persisted setting, default true)
     let should_freeze = match freeze {
@@ -197,8 +244,10 @@ pub async fn start_region_capture(
             .unwrap_or(true),
     };
 
-    // Wait 240ms so Windows DWM completely finishes hiding the panel & its drop shadow before capture
-    tokio::time::sleep(Duration::from_millis(240)).await;
+    // Wait 240ms when hiding our panel so Windows DWM removes its drop shadow;
+    // when already hidden (e.g. fullscreen YouTube hotkey), start capture near-instantly!
+    let settle_ms = if had_visible_window { 240 } else { 20 };
+    tokio::time::sleep(Duration::from_millis(settle_ms)).await;
 
     let (bounds, payload) = if should_freeze {
         // Capture & build overlay preview in ONE blocking task (avoids redundant 132MB RGBA clone)
@@ -257,6 +306,31 @@ pub async fn start_region_capture(
         });
         rx.await
             .map_err(|_| "Overlay main-thread dispatch failed".to_string())??;
+
+        diagnostics::record("info", "capture", "overlay shown (noactivate HUD)");
+
+        // Overlay is permanently non-activating, so register a temporary global Escape hotkey
+        // to cancel capture cleanly WITHOUT stealing focus or exiting YouTube fullscreen!
+        let _ = app.global_shortcut().unregister("Escape");
+        let _ = app
+            .global_shortcut()
+            .on_shortcut("Escape", move |app_handle, _sc, event| {
+                if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                    let _ = app_handle.global_shortcut().unregister("Escape");
+                    let ah = app_handle.clone();
+                    let _ = app_handle.run_on_main_thread(move || {
+                        if let Some(ov) = ah.get_webview_window("overlay") {
+                            window_utils::hide_overlay_cleanly(&ov);
+                        }
+                    });
+                    if let Some(st) = app_handle.try_state::<AppState>() {
+                        if let Ok(mut guard) = st.pending_capture.lock() {
+                            *guard = None;
+                        }
+                    }
+                    diagnostics::record("info", "capture", "capture cancelled via Esc");
+                }
+            });
     } else {
         return Err("Overlay window not initialized".to_string());
     }
@@ -280,13 +354,28 @@ pub async fn capture_full_virtual_screen(
     }
     let _capture_guard = CaptureGuard(&state.capture_in_progress);
 
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.hide();
-    }
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.hide();
-    }
-    tokio::time::sleep(Duration::from_millis(240)).await;
+    window_utils::remember_external_foreground();
+
+    let (hide_tx, hide_rx) = tokio::sync::oneshot::channel::<bool>();
+    let app_hide = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let mut had_visible = false;
+        if let Some(overlay) = app_hide.get_webview_window("overlay") {
+            if overlay.is_visible().unwrap_or(false) {
+                had_visible = true;
+            }
+            window_utils::hide_overlay_cleanly(&overlay);
+        }
+        if let Some(main_win) = app_hide.get_webview_window("main") {
+            if main_win.is_visible().unwrap_or(false) {
+                had_visible = true;
+                window_utils::hide_main_panel_cleanly(&main_win);
+            }
+        }
+        let _ = hide_tx.send(had_visible);
+    });
+    let had_visible = hide_rx.await.unwrap_or(false);
+    tokio::time::sleep(Duration::from_millis(if had_visible { 240 } else { 20 })).await;
 
     let shot = tokio::task::spawn_blocking(|| {
         let captured = capture::capture_virtual_screen()?;
@@ -296,7 +385,7 @@ pub async fn capture_full_virtual_screen(
     .map_err(|e| format!("Full capture thread error: {e}"))??;
 
     if open_pc_panel {
-        show_main_panel(app.clone(), Some(true))?;
+        show_main_panel(app.clone(), Some(false))?;
     }
 
     let _ = app.emit(
@@ -324,9 +413,25 @@ pub async fn complete_region_capture(
     custom_mode: bool,
     open_pc_panel: bool,
 ) -> Result<(), String> {
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.hide();
-    }
+    let _ = app.global_shortcut().unregister("Escape");
+    diagnostics::record(
+        "info",
+        "capture",
+        format!(
+            "complete_region_capture start (custom_mode={custom_mode}, open_pc={open_pc_panel})"
+        ),
+    );
+
+    // Hide overlay synchronously on UI thread (via Win32 SW_HIDE) & ensure external app keeps focus
+    let (hide_tx, hide_rx) = tokio::sync::oneshot::channel::<()>();
+    let app_hide = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(overlay) = app_hide.get_webview_window("overlay") {
+            window_utils::hide_overlay_cleanly(&overlay);
+        }
+        let _ = hide_tx.send(());
+    });
+    let _ = hide_rx.await;
 
     let frozen_capture = {
         let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
@@ -346,7 +451,21 @@ pub async fn complete_region_capture(
 
     let shot = tokio::task::spawn_blocking(move || capture::crop_and_compress(&captured, region, 1600))
         .await
-        .map_err(|e| format!("Crop thread error: {e}"))??;
+        .map_err(|e| {
+            let msg = format!("Crop thread error: {e}");
+            diagnostics::record("error", "capture", &msg);
+            msg
+        })?
+        .map_err(|e| {
+            diagnostics::record("error", "capture", format!("Crop failed: {e}"));
+            e
+        })?;
+
+    diagnostics::record(
+        "info",
+        "capture",
+        format!("crop ok ({}x{}), emitting capture-completed", shot.width, shot.height),
+    );
 
     let payload = QuickActionCaptureEvent {
         screenshot: shot,
@@ -373,9 +492,13 @@ pub async fn complete_region_capture(
 
 #[tauri::command]
 pub fn cancel_region_capture(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    if let Some(overlay) = app.get_webview_window("overlay") {
-        let _ = overlay.hide();
-    }
+    let _ = app.global_shortcut().unregister("Escape");
+    let app_clone = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(overlay) = app_clone.get_webview_window("overlay") {
+            window_utils::hide_overlay_cleanly(&overlay);
+        }
+    });
     if let Ok(mut guard) = state.pending_capture.lock() {
         *guard = None;
     }

@@ -4,9 +4,14 @@
 use chrono::Utc;
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use crate::constants::{APP_NAME, DIAGNOSTICS_MAX_ENTRIES};
+
+const MAX_LOG_FILE_BYTES: u64 = 256 * 1024; // 256 KiB rotating local log
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,9 +36,45 @@ pub struct DiagnosticExport {
 }
 
 static LOG_BUFFER: OnceLock<Mutex<VecDeque<DiagnosticEntry>>> = OnceLock::new();
+static LOG_FILE_PATH: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
 fn buffer() -> &'static Mutex<VecDeque<DiagnosticEntry>> {
     LOG_BUFFER.get_or_init(|| Mutex::new(VecDeque::with_capacity(DIAGNOSTICS_MAX_ENTRIES)))
+}
+
+fn log_file_slot() -> &'static Mutex<Option<PathBuf>> {
+    LOG_FILE_PATH.get_or_init(|| Mutex::new(None))
+}
+
+/// Configures the persistent rotating redacted log file at `<data_dir>/sunsync.log`.
+pub fn init_log_file(data_dir: &Path) {
+    let path = data_dir.join("sunsync.log");
+    let mut slot = log_file_slot().lock().unwrap_or_else(|e| e.into_inner());
+    *slot = Some(path);
+}
+
+fn append_to_disk(entry: &DiagnosticEntry) {
+    let path_opt = log_file_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let Some(path) = path_opt else {
+        return;
+    };
+    if let Ok(meta) = fs::metadata(&path) {
+        if meta.len() > MAX_LOG_FILE_BYTES {
+            let backup = path.with_extension("log.old");
+            let _ = fs::remove_file(&backup);
+            let _ = fs::rename(&path, &backup);
+        }
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(
+            f,
+            "[{}] [{}] [{}] {}",
+            entry.timestamp, entry.level, entry.category, entry.message
+        );
+    }
 }
 
 /// Redacts common credential patterns (API keys, Bearer tokens, query keys, pairing codes, base64 blobs).
@@ -89,7 +130,9 @@ pub fn record(level: &str, category: &str, message: impl AsRef<str>) {
     if guard.len() >= DIAGNOSTICS_MAX_ENTRIES {
         guard.pop_front();
     }
-    guard.push_back(entry);
+    guard.push_back(entry.clone());
+    drop(guard);
+    append_to_disk(&entry);
 }
 
 pub fn build_export(is_portable: bool, db_integrity_ok: bool) -> DiagnosticExport {

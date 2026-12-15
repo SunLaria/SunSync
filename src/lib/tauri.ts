@@ -55,6 +55,10 @@ export const tauriApi = {
       ? invoke<void>('show_main_panel', { stealFocus: stealFocus ?? true })
       : Promise.resolve(),
   hideMainPanel: () => (isTauriRuntime() ? invoke<void>('hide_main_panel') : Promise.resolve()),
+  activateMainPanelForInput: () =>
+    isTauriRuntime() ? invoke<void>('activate_main_panel_for_input') : Promise.resolve(),
+  returnToFullscreenHud: () =>
+    isTauriRuntime() ? invoke<void>('return_to_fullscreen_hud') : Promise.resolve(),
   minimizeMainPanel: () => (isTauriRuntime() ? invoke<void>('minimize_main_panel') : Promise.resolve()),
   toggleMainPanel: () => (isTauriRuntime() ? invoke<void>('toggle_main_panel') : Promise.resolve()),
   setExcludeFromCapture: (exclude: boolean) =>

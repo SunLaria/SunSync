@@ -100,7 +100,7 @@ export const App: React.FC = () => {
           if (!active) return;
           const st = useAppStore.getState();
           if (st.shouldOpenPcPanelNow()) {
-            tauriApi.showMainPanel().catch(() => {});
+            tauriApi.showMainPanel(false).catch(() => {});
           }
           st.sendMessage(prompt, { targetConversationId: conversationId }).catch(console.error);
         }
@@ -144,6 +144,19 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [historyOpen, lightboxImage, settingsOpen, triggerAnimatedClose]);
+
+  // When floating in non-activating fullscreen overlay mode over YouTube/Zoom,
+  // only activate keyboard focus if the user explicitly clicks into an input/textarea to type!
+  useEffect(() => {
+    const onPointerDownCapture = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, [contenteditable="true"]')) {
+        tauriApi.activateMainPanelForInput().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDownCapture, true);
+    return () => window.removeEventListener('pointerdown', onPointerDownCapture, true);
+  }, []);
 
   // Smart Auto-Hide Timer:
   // Only hides when pointer is outside, not pinned, not streaming, not typing, and no modal open.

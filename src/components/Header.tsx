@@ -74,14 +74,14 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
   return (
     <header
       data-tauri-drag-region
-      className={`relative z-30 flex h-12 shrink-0 items-center justify-between gap-1.5 border-b px-2.5 ${
+      className={`relative z-30 flex h-12 shrink-0 select-none items-center justify-between gap-1.5 border-b px-2.5 ${
         settings.uiStyle === 'classic'
           ? 'border-black/10 bg-[#f8fafc] dark:border-white/10 dark:bg-[#161923]'
           : 'border-black/[0.08] bg-black/[0.02] backdrop-blur-md dark:border-white/[0.08] dark:bg-white/[0.03]'
       }`}
     >
       {/* Start: History, New Chat, Provider/Model Pill */}
-      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+      <div data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center gap-0.5">
         <button
           type="button"
           onClick={() => setHistoryOpen(true)}
@@ -101,7 +101,11 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
         </button>
 
         {/* Unified Provider / Model Switcher Pill */}
-        <div className="relative min-w-0 flex-1" ref={dropdownRef}>
+        <div
+          data-tauri-drag-region
+          className="relative flex h-full min-w-0 flex-1 items-center"
+          ref={dropdownRef}
+        >
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
@@ -239,7 +243,7 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
       </div>
 
       {/* End: Capture, Companion Indicator, Pin, Settings, Minimize, Close */}
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div data-tauri-drag-region className="flex h-full shrink-0 items-center gap-0.5">
         <button
           type="button"
           onClick={handleRegionCapture}

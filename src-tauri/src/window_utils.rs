@@ -102,106 +102,384 @@ pub fn set_exclude_from_capture(window: &WebviewWindow, exclude: bool) -> Result
     }
 }
 
-/// Checks whether the current Windows foreground window (belonging to another process)
-/// is running in true fullscreen mode (e.g., fullscreen YouTube, Zoom, PowerPoint).
 #[cfg(windows)]
-fn is_other_app_fullscreen(our_hwnd: windows::Win32::Foundation::HWND) -> bool {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    };
+mod floating_hud {
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
+        CallWindowProcW, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
+        IsIconic, IsWindow, PostMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+        ShowWindow, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, MA_NOACTIVATE,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+        SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_APP, WM_MOUSEACTIVATE,
+        WNDPROC, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
 
-    unsafe {
-        let fg = GetForegroundWindow();
-        if fg.0.is_null() || fg.0 == our_hwnd.0 {
-            return false;
+    const WM_POINTERACTIVATE_MSG: u32 = 0x024B;
+    const PA_NOACTIVATE_RES: isize = 3;
+    const WM_APP_BOUNCE_FOCUS: u32 = WM_APP + 0x51;
+
+    /// When true, `main` floats as a pure non-activating HUD (clicks/scroll/pen never steal focus
+    /// or wake the Windows Taskbar). Temporarily set to false ONLY while the user is typing in an input.
+    pub static MAIN_NOACTIVATE: AtomicBool = AtomicBool::new(true);
+    /// `overlay` is ALWAYS non-activating so region selection never wakes the Taskbar over fullscreen video.
+    pub static OVERLAY_NOACTIVATE: AtomicBool = AtomicBool::new(true);
+    /// Remembers the last external foreground HWND so returning from typing or bouncing accidental
+    /// WebView2 activation hands focus right back cleanly without disturbing fullscreen YouTube/Zoom.
+    pub static LAST_EXTERNAL_FG: AtomicIsize = AtomicIsize::new(0);
+    static MAIN_ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+    static OVERLAY_ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+    pub fn remember_external_foreground() {
+        unsafe {
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() || !IsWindow(fg).as_bool() {
+                return;
+            }
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            if pid != 0 && pid != std::process::id() {
+                LAST_EXTERNAL_FG.store(fg.0 as isize, Ordering::Release);
+            }
         }
-        let mut fg_pid: u32 = 0;
-        let mut our_pid: u32 = 0;
-        GetWindowThreadProcessId(fg, Some(&mut fg_pid));
-        GetWindowThreadProcessId(our_hwnd, Some(&mut our_pid));
-        if fg_pid == 0 || fg_pid == our_pid {
-            return false;
+    }
+
+    pub fn restore_last_external_foreground() {
+        let raw = LAST_EXTERNAL_FG.load(Ordering::Acquire);
+        if raw == 0 {
+            return;
         }
-        let mut win_rect = RECT::default();
-        if GetWindowRect(fg, &mut win_rect).is_err() {
-            return false;
+        unsafe {
+            let target = HWND(raw as *mut _);
+            if !IsWindow(target).as_bool() || IsIconic(target).as_bool() {
+                return;
+            }
+            if GetForegroundWindow().0 != target.0 {
+                let _ = SetForegroundWindow(target);
+            }
         }
-        let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
-        let mut mi = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
+    }
+
+    /// Configures permanent floating HUD extended style:
+    /// `WS_EX_TOOLWINDOW | WS_EX_TOPMOST` + optional `WS_EX_NOACTIVATE`, stripping `WS_EX_APPWINDOW`.
+    /// Never flips `WS_EX_TOOLWINDOW` off at runtime -> zero Taskbar glitches or visibility races.
+    pub fn apply_hud_exstyle(hwnd: HWND, noactivate: bool) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let tool = WS_EX_TOOLWINDOW.0 as isize;
+            let topmost = WS_EX_TOPMOST.0 as isize;
+            let noact = WS_EX_NOACTIVATE.0 as isize;
+            let app = WS_EX_APPWINDOW.0 as isize;
+
+            let next = if noactivate {
+                (ex | tool | topmost | noact) & !app
+            } else {
+                (ex | tool | topmost) & !noact & !app
+            };
+
+            if next != ex {
+                let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND(std::ptr::null_mut()),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOZORDER
+                        | SWP_NOACTIVATE
+                        | SWP_NOOWNERZORDER
+                        | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+
+    /// Reliably lifts a floating HUD window to the very top of the `HWND_TOPMOST` Z-band
+    /// (GUARANTEED above fullscreen Chrome/Edge YouTube & Zoom!) WITHOUT activating it or waking the Taskbar.
+    pub fn lift_to_absolute_top_noactivate(hwnd: HWND) {
+        unsafe {
+            // Re-toggle NOTOPMOST -> TOPMOST (both with SWP_NOACTIVATE!) so Windows DWM ALWAYS
+            // places the HUD at the head of the topmost band, even above newly-activated fullscreen video.
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+            );
+        }
+    }
+
+    pub fn hide_hwnd(hwnd: HWND) {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+
+    unsafe extern "system" fn main_subclass_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        handle_subclass_msg(hwnd, msg, wparam, lparam, &MAIN_NOACTIVATE, &MAIN_ORIG_WNDPROC)
+    }
+
+    unsafe extern "system" fn overlay_subclass_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        handle_subclass_msg(
+            hwnd,
+            msg,
+            wparam,
+            lparam,
+            &OVERLAY_NOACTIVATE,
+            &OVERLAY_ORIG_WNDPROC,
+        )
+    }
+
+    unsafe fn handle_subclass_msg(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        noact_flag: &AtomicBool,
+        orig_proc_slot: &AtomicIsize,
+    ) -> LRESULT {
+        if noact_flag.load(Ordering::Acquire) {
+            if msg == WM_MOUSEACTIVATE {
+                return LRESULT(MA_NOACTIVATE as isize);
+            }
+            if msg == WM_POINTERACTIVATE_MSG {
+                return LRESULT(PA_NOACTIVATE_RES);
+            }
+            if msg == WM_APP_BOUNCE_FOCUS {
+                restore_last_external_foreground();
+                lift_to_absolute_top_noactivate(hwnd);
+                return LRESULT(0);
+            }
+        }
+
+        let orig = orig_proc_slot.load(Ordering::Acquire);
+        let orig_fn: WNDPROC = if orig != 0 {
+            Some(std::mem::transmute::<
+                isize,
+                unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+            >(orig))
+        } else {
+            None
         };
-        if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
-            return false;
+        let res = CallWindowProcW(orig_fn, hwnd, msg, wparam, lparam);
+
+        // If WebView2's child Chromium process triggered activation despite WS_EX_NOACTIVATE,
+        // bounce focus right back on the next UI tick while keeping our HUD strictly on top!
+        if msg == WM_ACTIVATE
+            && (wparam.0 & 0xFFFF) != 0
+            && noact_flag.load(Ordering::Acquire)
+        {
+            let _ = PostMessageW(hwnd, WM_APP_BOUNCE_FOCUS, WPARAM(0), LPARAM(0));
         }
-        let mr = mi.rcMonitor;
-        // Fullscreen window covers the entire monitor bounds (including taskbar area)
-        win_rect.left <= mr.left
-            && win_rect.top <= mr.top
-            && win_rect.right >= mr.right
-            && win_rect.bottom >= mr.bottom
+
+        res
+    }
+
+    pub fn install_subclass(hwnd: HWND, is_overlay: bool) {
+        let slot = if is_overlay {
+            &OVERLAY_ORIG_WNDPROC
+        } else {
+            &MAIN_ORIG_WNDPROC
+        };
+        if slot.load(Ordering::Acquire) != 0 {
+            return;
+        }
+        let proc_ptr = if is_overlay {
+            overlay_subclass_proc as *const () as isize
+        } else {
+            main_subclass_proc as *const () as isize
+        };
+        unsafe {
+            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc_ptr);
+            if prev != 0 {
+                slot.store(prev, Ordering::Release);
+            }
+        }
+        apply_hud_exstyle(hwnd, true);
     }
 }
 
-/// Forces a floating window to the very top of Windows' TOPMOST Z-order band,
-/// reliably appearing ABOVE fullscreen Chrome/Edge YouTube and fullscreen Zoom windows.
-/// When `allow_steal_focus` is false AND another app is in fullscreen mode, shows the panel
-/// with `SW_SHOWNOACTIVATE` + `SWP_NOACTIVATE` so Windows Shell does NOT pop up the Taskbar!
-pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bool) {
-    let mut keep_no_activate = false;
-
+/// Installs the permanent Floating HUD subclass & extended styles (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST`)
+/// once per window at startup so SunSync ALWAYS floats cleanly above every app (including fullscreen YouTube/Zoom)
+/// without ever popping up the Windows Taskbar.
+pub fn install_fullscreen_overlay_subclass(window: &WebviewWindow, is_overlay: bool) {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::System::Threading::AttachThreadInput;
+        if let Ok(raw_hwnd) = window.hwnd() {
+            floating_hud::install_subclass(HWND(raw_hwnd.0), is_overlay);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, is_overlay);
+    }
+}
+
+/// Records the active external foreground window before starting capture or typing,
+/// so focus can be smoothly returned to it when done.
+pub fn remember_external_foreground() {
+    #[cfg(windows)]
+    {
+        floating_hud::remember_external_foreground();
+    }
+}
+
+/// Hides the capture overlay synchronously via Win32 `SW_HIDE` (keeping WebView2 hot).
+pub fn hide_overlay_cleanly(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        if let Ok(raw_hwnd) = window.hwnd() {
+            floating_hud::hide_hwnd(HWND(raw_hwnd.0));
+        }
+        floating_hud::restore_last_external_foreground();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.hide();
+    }
+}
+
+/// Hides the main floating HUD cleanly via Win32 `SW_HIDE` and re-arms non-activating mode.
+pub fn hide_main_panel_cleanly(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering;
+        use windows::Win32::Foundation::HWND;
+
+        floating_hud::MAIN_NOACTIVATE.store(true, Ordering::Release);
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0);
+            floating_hud::hide_hwnd(hwnd);
+            floating_hud::apply_hud_exstyle(hwnd, true);
+        }
+        floating_hud::restore_last_external_foreground();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.hide();
+    }
+}
+
+/// Temporarily enables keyboard focus on the floating HUD ONLY when the user clicks
+/// inside a text input / textarea (or picks "Custom question...") to type.
+pub fn activate_main_panel_for_input(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+
+        floating_hud::remember_external_foreground();
+        floating_hud::MAIN_NOACTIVATE.store(false, Ordering::Release);
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0);
+            floating_hud::apply_hud_exstyle(hwnd, false);
+            unsafe {
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+        let _ = window.set_focus();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.set_focus();
+    }
+}
+
+/// In Permanent Floating HUD mode, Minimize (`-`) cleanly hides the HUD to System Tray
+/// (preventing Windows' bottom-left toolwindow stub).
+pub fn minimize_main_panel_smart(window: &WebviewWindow) {
+    hide_main_panel_cleanly(window);
+}
+
+/// After submitting a typed message, smoothly re-arms non-activating HUD mode, returns
+/// foreground focus to the underlying app (so any popped Taskbar drops back down!),
+/// and re-asserts `main` at the absolute top of `HWND_TOPMOST`.
+pub fn return_to_fullscreen_hud_if_needed(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+
+        if floating_hud::MAIN_NOACTIVATE.load(Ordering::Acquire) {
+            return;
+        }
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0);
+            unsafe {
+                if !IsWindowVisible(hwnd).as_bool() {
+                    return;
+                }
+            }
+            floating_hud::MAIN_NOACTIVATE.store(true, Ordering::Release);
+            floating_hud::apply_hud_exstyle(hwnd, true);
+            floating_hud::restore_last_external_foreground();
+            floating_hud::lift_to_absolute_top_noactivate(hwnd);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+    }
+}
+
+/// Shows the permanent floating HUD cleanly at the absolute top of Windows' TOPMOST Z-band
+/// (reliably ABOVE fullscreen YouTube/Chrome/Zoom and normal desktop apps alike!).
+/// When `allow_steal_focus` is false (the default), shows strictly with `SW_SHOWNOACTIVATE`
+/// so the Windows Taskbar NEVER pops up. When `allow_steal_focus` is true (e.g., Custom question),
+/// activates keyboard input cleanly while keeping HUD styling.
+pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bool) {
+    #[cfg(windows)]
+    {
+        use std::sync::atomic::Ordering;
+        use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
             SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW,
-            SW_SHOWNOACTIVATE,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOW,
         };
 
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0);
-            keep_no_activate = !allow_steal_focus && is_other_app_fullscreen(hwnd);
-
-            unsafe {
-                if keep_no_activate {
-                    // Float cleanly ABOVE fullscreen YouTube/Zoom WITHOUT stealing focus ->
-                    // Windows keeps the fullscreen video active and the Taskbar stays hidden!
-                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                    let _ = SetWindowPos(
-                        hwnd,
-                        HWND_TOPMOST,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                    );
-                } else {
-                    let fg_hwnd = GetForegroundWindow();
-                    let fg_tid = if !fg_hwnd.0.is_null() {
-                        GetWindowThreadProcessId(fg_hwnd, None)
-                    } else {
-                        0
-                    };
-                    let win_tid = GetWindowThreadProcessId(hwnd, None);
-                    let attached = fg_tid != 0
-                        && win_tid != 0
-                        && fg_tid != win_tid
-                        && AttachThreadInput(win_tid, fg_tid, true).as_bool();
-
-                    if IsIconic(hwnd).as_bool() {
-                        let _ = ShowWindow(hwnd, SW_RESTORE);
-                    } else {
-                        let _ = ShowWindow(hwnd, SW_SHOW);
-                    }
-
+            if !allow_steal_focus {
+                floating_hud::MAIN_NOACTIVATE.store(true, Ordering::Release);
+                floating_hud::apply_hud_exstyle(hwnd, true);
+                floating_hud::lift_to_absolute_top_noactivate(hwnd);
+                crate::diagnostics::record("info", "window", "show_main_panel HUD (noactivate)");
+            } else {
+                floating_hud::remember_external_foreground();
+                floating_hud::MAIN_NOACTIVATE.store(false, Ordering::Release);
+                floating_hud::apply_hud_exstyle(hwnd, false);
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
                     let _ = SetWindowPos(
                         hwnd,
                         HWND_NOTOPMOST,
@@ -209,7 +487,7 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bo
                         0,
                         0,
                         0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
                     );
                     let _ = SetWindowPos(
                         hwnd,
@@ -218,32 +496,30 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bo
                         0,
                         0,
                         0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
                     );
-                    let _ = BringWindowToTop(hwnd);
                     let _ = SetForegroundWindow(hwnd);
-
-                    if attached {
-                        let _ = AttachThreadInput(win_tid, fg_tid, false);
-                    }
                 }
+                let _ = window.set_focus();
+                crate::diagnostics::record("info", "window", "show_main_panel HUD (typing focus)");
             }
         }
     }
 
-    let _ = window.set_always_on_top(true);
-    if !keep_no_activate {
+    #[cfg(not(windows))]
+    {
+        let _ = window.set_always_on_top(true);
         let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+        if allow_steal_focus {
+            let _ = window.set_focus();
+        }
     }
 }
 
-/// Positions the frameless capture overlay window across the exact physical virtual screen
-/// (including negative x/y offsets on multi-monitor setups).
-/// In Live Screen mode (`!frozen`), keeps the window 1px shy of exact fullscreen height
-/// and forces RGBA(0,0,0,0) WebView2 background to prevent Windows DWM DirectFlip from
-/// promoting a transparent fullscreen HWND to opaque black over hardware video (YouTube/Zoom).
+/// Positions and shows the frameless capture overlay across the entire virtual screen
+/// as a pure non-activating TOPMOST HUD (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`) so it NEVER
+/// steals foreground from YouTube/Zoom or wakes the Windows Taskbar — and ALWAYS lifts
+/// cleanly above fullscreen video via `HWND_NOTOPMOST -> HWND_TOPMOST` with `SWP_NOACTIVATE`.
 pub fn position_overlay_on_virtual_screen(
     window: &WebviewWindow,
     bounds: VirtualScreenBounds,
@@ -259,16 +535,22 @@ pub fn position_overlay_on_virtual_screen(
 
     #[cfg(windows)]
     {
+        use std::sync::atomic::Ordering;
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_SHOWWINDOW,
+            SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
+            SW_SHOWNOACTIVATE,
         };
 
         let raw_hwnd = window
             .hwnd()
             .map_err(|e| format!("Failed to read overlay HWND: {e}"))?;
         let hwnd = HWND(raw_hwnd.0);
+
+        floating_hud::OVERLAY_NOACTIVATE.store(true, Ordering::Release);
+        floating_hud::apply_hud_exstyle(hwnd, true);
+
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
@@ -277,7 +559,7 @@ pub fn position_overlay_on_virtual_screen(
                 0,
                 0,
                 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );
             let _ = SetWindowPos(
                 hwnd,
@@ -286,8 +568,9 @@ pub fn position_overlay_on_virtual_screen(
                 bounds.y,
                 bounds.width as i32,
                 target_h as i32,
-                SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
             );
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
     }
 
@@ -295,10 +578,9 @@ pub fn position_overlay_on_virtual_screen(
     {
         let _ = window.set_position(PhysicalPosition::new(bounds.x, bounds.y));
         let _ = window.set_size(PhysicalSize::new(bounds.width, target_h));
+        let _ = window.set_always_on_top(true);
+        let _ = window.show();
     }
-    let _ = window.set_always_on_top(true);
-    let _ = window.show();
-    let _ = window.set_focus();
     Ok(())
 }
 

@@ -641,6 +641,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const attachments = opts?.attachments ?? get().pendingAttachments;
     if (!trimmed && attachments.length === 0) return;
 
+    // If floating over a fullscreen video after typing a follow-up, smoothly return
+    // focus to the fullscreen app so the Taskbar hides back down while the AI streams
+    tauriApi.returnToFullscreenHud().catch(() => {});
+
     // Cancel any previous in-flight stream
     get().stopStreaming();
 
