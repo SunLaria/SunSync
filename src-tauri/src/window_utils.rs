@@ -48,12 +48,12 @@ pub fn get_virtual_screen_bounds() -> VirtualScreenBounds {
             let y = GetSystemMetrics(SM_YVIRTUALSCREEN);
             let w = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1) as u32;
             let h = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1) as u32;
-            return VirtualScreenBounds {
+            VirtualScreenBounds {
                 x,
                 y,
                 width: w,
                 height: h,
-            };
+            }
         }
     }
 
