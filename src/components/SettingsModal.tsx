@@ -73,6 +73,8 @@ export const SettingsModal: React.FC = () => {
   const {
     settings,
     dynamicModels,
+    configuredProviders,
+    verifiedModels,
     modelsSyncing,
     syncModels,
     refreshConfiguredProviders,
@@ -93,6 +95,7 @@ export const SettingsModal: React.FC = () => {
   const isHe = settings.language === 'he';
 
   const [tab, setTab] = useState<TabId>(settingsInitialTab);
+  const [selectedProvider, setSelectedProvider] = useState<ProviderId>(settings.activeProvider);
   const [secretInput, setSecretInput] = useState('');
   const [hasKeyMap, setHasKeyMap] = useState<Record<string, boolean>>({});
   const [googleClientSecret, setGoogleClientSecret] = useState('');
@@ -137,6 +140,7 @@ export const SettingsModal: React.FC = () => {
   useEffect(() => {
     if (settingsOpen) {
       setTab(settingsInitialTab);
+      setSelectedProvider(settings.activeProvider);
       setPortDraft(String(settings.companionPort));
       setPinDraft(settings.companionPin);
       setPenSetupFeedback(null);
@@ -180,7 +184,7 @@ export const SettingsModal: React.FC = () => {
 
   // Auto-detect a freshly copied Gemini API key (AIza...) when returning from Google AI Studio
   useEffect(() => {
-    if (!settingsOpen || settings.activeProvider !== 'gemini_apikey') return;
+    if (!settingsOpen || selectedProvider !== 'gemini_apikey') return;
     const onFocus = async () => {
       try {
         const clip = (await navigator.clipboard.readText())?.trim();
@@ -195,14 +199,38 @@ export const SettingsModal: React.FC = () => {
     };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [settingsOpen, settings.activeProvider, secretInput]);
+  }, [settingsOpen, selectedProvider, secretInput]);
 
   if (!settingsOpen) return null;
 
   const penDetected = Boolean(penInfo?.detected || stylusSeenLive);
-  const activeMeta = PROVIDER_CATALOG[settings.activeProvider];
-  const activeModels = getEffectiveModels(settings.activeProvider, dynamicModels);
+  const activeMeta = PROVIDER_CATALOG[selectedProvider];
+  const activeModels = getEffectiveModels(selectedProvider, dynamicModels);
   const companionOnly = settings.companionPcBehavior === 'companion_only';
+
+  const isProviderConfigured = (pid: ProviderId): boolean => {
+    const meta = PROVIDER_CATALOG[pid];
+    if (meta.usesGoogleOAuth) return googleAuth.signedIn;
+    if (meta.secretKey) return Boolean(hasKeyMap[meta.secretKey]) || configuredProviders.includes(pid);
+    return configuredProviders.includes(pid);
+  };
+
+  const selectProviderInSettings = (pid: ProviderId) => {
+    setSelectedProvider(pid);
+    setSecretInput('');
+    setTestState({ loading: false });
+    // Only switch the active chat provider if this provider is ALREADY configured!
+    // Browsing an unconfigured provider in Settings never breaks the active working chat model.
+    if (isProviderConfigured(pid)) {
+      const preferredModel =
+        settings.activeProvider === pid
+          ? settings.activeModel
+          : (verifiedModels[pid]?.[0] ??
+            getEffectiveModels(pid, dynamicModels)[0]?.id ??
+            PROVIDER_CATALOG[pid].defaultModel);
+      updateSettings({ activeProvider: pid, activeModel: preferredModel });
+    }
+  };
 
   const handleSaveApiKey = async () => {
     const secretKey = activeMeta.secretKey;
@@ -218,14 +246,17 @@ export const SettingsModal: React.FC = () => {
       msg: isHe ? 'בודק שהמפתח תקין לפני שמירה...' : 'Verifying API key before saving...',
     });
 
-    const providerId = settings.activeProvider;
+    const providerId = selectedProvider;
     try {
       await tauriApi.saveSecret(secretKey, candidate);
       const res = await findBestWorkingModel({
         providerId,
         settings,
         dynamicModels,
-        preferredFirstModel: settings.activeModel,
+        preferredFirstModel:
+          settings.activeProvider === providerId
+            ? settings.activeModel
+            : verifiedModels[providerId]?.[0],
         signal: ac.signal,
         onProgress: ({ label, index, total }) => {
           setTestState({
@@ -254,9 +285,10 @@ export const SettingsModal: React.FC = () => {
           await setProviderDiscoveredModels(providerId, res.discoveredModels);
         }
         await recordModelProbeResults(providerId, res.workingModels, res.unavailableModels);
-        if (res.selectedModel && res.selectedModel !== settings.activeModel) {
-          await updateSettings({ activeModel: res.selectedModel });
-        }
+        await updateSettings({
+          activeProvider: providerId,
+          activeModel: res.selectedModel || activeMeta.defaultModel,
+        });
         setSecretInput('');
         await refreshSecretStatus();
         await refreshConfiguredProviders();
@@ -297,6 +329,18 @@ export const SettingsModal: React.FC = () => {
     await tauriApi.deleteSecret(activeMeta.secretKey);
     await refreshSecretStatus();
     await refreshConfiguredProviders();
+    // If the deleted key belonged to the active chat provider, gracefully fall back to another configured one
+    if (settings.activeProvider === selectedProvider) {
+      const remaining = useAppStore.getState().configuredProviders;
+      if (remaining.length > 0) {
+        const nextPid = remaining[0];
+        const nextModel =
+          verifiedModels[nextPid]?.[0] ??
+          getEffectiveModels(nextPid, dynamicModels)[0]?.id ??
+          PROVIDER_CATALOG[nextPid].defaultModel;
+        await updateSettings({ activeProvider: nextPid, activeModel: nextModel });
+      }
+    }
   };
 
   const handleGoogleSignIn = async () => {
@@ -310,6 +354,11 @@ export const SettingsModal: React.FC = () => {
       setGoogleClientSecret('');
       await refreshGoogleAuth();
       await refreshConfiguredProviders();
+      await updateSettings({
+        activeProvider: 'gemini_oauth',
+        activeModel:
+          verifiedModels.gemini_oauth?.[0] ?? PROVIDER_CATALOG.gemini_oauth.defaultModel,
+      });
     } catch (e) {
       setOauthError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -323,6 +372,7 @@ export const SettingsModal: React.FC = () => {
     try {
       await tauriApi.openRouterOAuthSignIn();
       await refreshSecretStatus();
+      setSelectedProvider('openrouter');
       await updateSettings({ activeProvider: 'openrouter', activeModel: 'openrouter/free' });
       await syncModels('openrouter');
       await refreshConfiguredProviders();
@@ -354,11 +404,15 @@ export const SettingsModal: React.FC = () => {
     const ac = new AbortController();
     testAbortRef.current = ac;
     setTestState({ loading: true });
+    const providerId = selectedProvider;
     const res = await findBestWorkingModel({
-      providerId: settings.activeProvider,
+      providerId,
       settings,
       dynamicModels,
-      preferredFirstModel: settings.activeModel,
+      preferredFirstModel:
+        settings.activeProvider === providerId
+          ? settings.activeModel
+          : verifiedModels[providerId]?.[0],
       signal: ac.signal,
       onProgress: ({ label, index, total }) => {
         setTestState({
@@ -372,22 +426,18 @@ export const SettingsModal: React.FC = () => {
     testAbortRef.current = null;
     if (res.cancelled) return;
     if (res.discoveredModels?.length) {
-      await setProviderDiscoveredModels(settings.activeProvider, res.discoveredModels);
+      await setProviderDiscoveredModels(providerId, res.discoveredModels);
     }
-    await recordModelProbeResults(
-      settings.activeProvider,
-      res.workingModels,
-      res.unavailableModels
-    );
+    await recordModelProbeResults(providerId, res.workingModels, res.unavailableModels);
     await refreshConfiguredProviders();
-    if (res.ok && res.selectedModel && res.selectedModel !== settings.activeModel) {
-      await updateSettings({ activeModel: res.selectedModel });
+    if (res.ok && res.selectedModel) {
+      await updateSettings({ activeProvider: providerId, activeModel: res.selectedModel });
     }
     setTestState({ loading: false, ok: res.ok, msg: res.message });
   };
 
   const handleRefreshProviderModels = async () => {
-    await syncModels(settings.activeProvider);
+    await syncModels(selectedProvider);
   };
 
   const handleAddQuickAction = () => {
@@ -680,8 +730,14 @@ export const SettingsModal: React.FC = () => {
       <div className="flex-1 space-y-3.5 overflow-y-auto p-3.5 text-xs">
         {tab === 'providers' && (() => {
           const isGoogleUnified =
+            selectedProvider === 'gemini_apikey' || selectedProvider === 'gemini_oauth';
+          const isGoogleActiveInChat =
             settings.activeProvider === 'gemini_apikey' ||
             settings.activeProvider === 'gemini_oauth';
+          const isGoogleConfigured =
+            isProviderConfigured('gemini_apikey') || isProviderConfigured('gemini_oauth');
+          const selectedIsConfigured = isProviderConfigured(selectedProvider);
+          const selectedIsActiveInChat = settings.activeProvider === selectedProvider;
 
           const otherProviderIds: ProviderId[] = [
             'openai',
@@ -694,19 +750,15 @@ export const SettingsModal: React.FC = () => {
 
           const selectGoogleMode = (mode: 'apikey' | 'oauth') => {
             setGoogleAuthTab(mode);
-            setTestState({ loading: false });
-            if (mode === 'apikey') {
-              updateSettings({
-                activeProvider: 'gemini_apikey',
-                activeModel: PROVIDER_CATALOG.gemini_apikey.defaultModel,
-              });
-            } else {
-              updateSettings({
-                activeProvider: 'gemini_oauth',
-                activeModel: PROVIDER_CATALOG.gemini_oauth.defaultModel,
-              });
-            }
+            const targetPid: ProviderId = mode === 'apikey' ? 'gemini_apikey' : 'gemini_oauth';
+            selectProviderInSettings(targetPid);
           };
+
+          const displayedModelId = selectedIsActiveInChat
+            ? settings.activeModel
+            : (verifiedModels[selectedProvider]?.[0] ??
+              activeModels[0]?.id ??
+              activeMeta.defaultModel);
 
           return (
           <>
@@ -727,36 +779,57 @@ export const SettingsModal: React.FC = () => {
                     <div className="flex items-center gap-1.5 font-semibold text-ink">
                       <Sparkles className="h-3.5 w-3.5 text-sky-400" />
                       <span>Google / Gemini</span>
+                      {isGoogleConfigured && !isGoogleActiveInChat && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      )}
                     </div>
                     <div className="truncate text-[10px] text-ink-muted">
-                      {isHe
-                        ? 'Google AI Studio API Key · Google Cloud OAuth'
-                        : 'Google AI Studio API Key · Google Cloud OAuth'}
+                      Google AI Studio API Key · Google Cloud OAuth
                     </div>
                   </div>
-                  <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
-                    {isHe ? 'מומלץ' : 'Direct'}
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                      isGoogleActiveInChat
+                        ? 'bg-emerald-500/20 text-emerald-400'
+                        : 'bg-white/10 text-ink-secondary'
+                    }`}
+                  >
+                    {isGoogleActiveInChat
+                      ? isHe
+                        ? 'פעיל בצ׳אט'
+                        : 'Active'
+                      : isHe
+                        ? 'מומלץ'
+                        : 'Direct'}
                   </span>
                 </button>
 
                 {otherProviderIds.map((pid) => {
                   const meta = PROVIDER_CATALOG[pid];
-                  const selected = settings.activeProvider === pid;
+                  const selected = selectedProvider === pid;
+                  const activeInChat = settings.activeProvider === pid;
+                  const configured = isProviderConfigured(pid);
                   return (
                     <button
                       key={pid}
                       type="button"
-                      onClick={() => {
-                        updateSettings({ activeProvider: pid, activeModel: meta.defaultModel });
-                        setTestState({ loading: false });
-                      }}
+                      onClick={() => selectProviderInSettings(pid)}
                       className={`rounded-xl border px-2.5 py-2 text-start transition ${
                         selected
                           ? 'border-accent bg-accent-soft text-ink ring-1 ring-accent/40'
                           : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
                       }`}
                     >
-                      <div className="font-semibold text-ink">{meta.shortName}</div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold text-ink">{meta.shortName}</span>
+                        {activeInChat ? (
+                          <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-medium text-emerald-400">
+                            {isHe ? 'פעיל' : 'Active'}
+                          </span>
+                        ) : (
+                          configured && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        )}
+                      </div>
                       <div className="truncate text-[10px] text-ink-muted">{meta.name}</div>
                     </button>
                   );
@@ -764,41 +837,54 @@ export const SettingsModal: React.FC = () => {
               </div>
             </div>
 
-            <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
-              <div className="flex items-center justify-between">
-                <label className="font-semibold text-ink">{s.model}</label>
-                <span className="text-[10px] text-ink-muted">
-                  {isHe
-                    ? `סדר עדיפויות #1→#${activeModels.length}`
-                    : `Priority #1→#${activeModels.length}`}
-                </span>
+            {selectedIsConfigured ? (
+              <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+                <div className="flex items-center justify-between">
+                  <label className="font-semibold text-ink">{s.model}</label>
+                  <span className="text-[10px] text-ink-muted">
+                    {isHe
+                      ? `סדר עדיפויות #1→#${activeModels.length}`
+                      : `Priority #1→#${activeModels.length}`}
+                  </span>
+                </div>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <select
+                    value={displayedModelId}
+                    onChange={(e) =>
+                      updateSettings({
+                        activeProvider: selectedProvider,
+                        activeModel: e.target.value,
+                      })
+                    }
+                    className="min-w-0 flex-1 truncate rounded-xl border border-black/10 bg-surface px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none dark:border-white/10"
+                  >
+                    {activeModels.map((m, idx) => (
+                      <option key={m.id} value={m.id}>
+                        #{idx + 1} · {m.label}
+                      </option>
+                    ))}
+                    {!activeModels.some((m) => m.id === displayedModelId) && (
+                      <option value={displayedModelId}>{displayedModelId}</option>
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={modelsSyncing}
+                    onClick={handleRefreshProviderModels}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-black/10 bg-surface text-ink hover:border-accent disabled:opacity-50 dark:border-white/10"
+                    title={isHe ? 'רענן מודלים זמינים עכשיו' : 'Refresh available models now'}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${modelsSyncing ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
               </div>
-              <div className="flex min-w-0 items-center gap-1.5">
-                <select
-                  value={settings.activeModel}
-                  onChange={(e) => updateSettings({ activeModel: e.target.value })}
-                  className="min-w-0 flex-1 truncate rounded-xl border border-black/10 bg-surface px-2.5 py-2 text-xs text-ink focus:border-accent focus:outline-none dark:border-white/10"
-                >
-                  {activeModels.map((m, idx) => (
-                    <option key={m.id} value={m.id}>
-                      #{idx + 1} · {m.label}
-                    </option>
-                  ))}
-                  {!activeModels.some((m) => m.id === settings.activeModel) && (
-                    <option value={settings.activeModel}>{settings.activeModel}</option>
-                  )}
-                </select>
-                <button
-                  type="button"
-                  disabled={modelsSyncing}
-                  onClick={handleRefreshProviderModels}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-black/10 bg-surface text-ink hover:border-accent disabled:opacity-50 dark:border-white/10"
-                  title={isHe ? 'רענן מודלים זמינים עכשיו' : 'Refresh available models now'}
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${modelsSyncing ? 'animate-spin' : ''}`} />
-                </button>
+            ) : (
+              <div className="rounded-xl border border-amber-400/25 bg-amber-500/[0.07] px-3 py-2 text-[11px] text-amber-200/90">
+                {isHe
+                  ? `הספק ${activeMeta.shortName} עדיין לא מוגדר — הצ׳אט נשאר מחובר ל-${PROVIDER_CATALOG[settings.activeProvider].shortName} עד שתזין ותשמור חיבור תקין.`
+                  : `${activeMeta.shortName} is not configured yet — your chat stays on ${PROVIDER_CATALOG[settings.activeProvider].shortName} until you save a valid connection.`}
               </div>
-            </div>
+            )}
 
             {/* Unified Google / Gemini Auth Panel (Direct API Key + Google Cloud OAuth) */}
             {isGoogleUnified && (
@@ -962,7 +1048,7 @@ export const SettingsModal: React.FC = () => {
                   )}
                 </div>
 
-                {settings.activeProvider === 'openrouter' && (
+                {selectedProvider === 'openrouter' && (
                   <div className="space-y-1.5 rounded-xl border border-indigo-400/25 bg-indigo-500/10 p-2.5">
                     <div className="text-[11px] text-ink-secondary">
                       {isHe
@@ -1032,13 +1118,13 @@ export const SettingsModal: React.FC = () => {
                   type="text"
                   dir="ltr"
                   value={
-                    settings.activeProvider === 'ollama'
+                    selectedProvider === 'ollama'
                       ? settings.ollamaBaseUrl
                       : settings.lmStudioBaseUrl
                   }
                   onChange={(e) =>
                     updateSettings(
-                      settings.activeProvider === 'ollama'
+                      selectedProvider === 'ollama'
                         ? { ollamaBaseUrl: e.target.value }
                         : { lmStudioBaseUrl: e.target.value }
                     )
@@ -1046,7 +1132,7 @@ export const SettingsModal: React.FC = () => {
                   className="w-full rounded-xl border border-black/10 bg-surface px-2.5 py-1.5 text-xs text-ink dark:border-white/10"
                 />
                 <p className="text-[11px] leading-relaxed text-ink-secondary">
-                  {settings.activeProvider === 'ollama'
+                  {selectedProvider === 'ollama'
                     ? isHe
                       ? 'התקן מ-ollama.com, הרץ בטרמינל ollama pull qwen2.5vl:7b ולחץ על רענון מודלים למעלה.'
                       : 'Install from ollama.com, run "ollama pull qwen2.5vl:7b" in terminal, then click Refresh models above.'
