@@ -116,7 +116,7 @@ Download the latest release from the **[Releases](https://github.com/SunLaria/Su
 - **Local-First Architecture:** All conversation history and screenshots are stored locally in SQLite (WAL mode). Zero telemetry, zero mandatory cloud servers.
 - **Credential Isolation:** API keys and Google OAuth tokens are stored exclusively in **Windows Credential Manager** and never leave the Rust backend (`ai_proxy.rs` enforces provider-to-host allowlists and blocks HTTP redirects).
 - **Secure-by-Default LAN Companion:** Disabled by default on fresh installs. Enabling Companion in **Settings -> Mobile / Companion** generates a short-lived, single-use cryptographic **QR + 6-digit pairing code** (`POST /api/pair`) exchanged for a revocable SHA-256-hashed session token. Manage and revoke paired devices anytime in Settings. Automatic Wi-Fi detection restarts the server and refreshes the QR when your network changes.
-- **Portable Mode Note:** Portable builds store chats/settings in `./data/studylens.db`, while API keys remain safely in the host PC's Windows Credential Manager (moving the folder never exports your keys).
+- **Portable Mode Note:** Portable builds store chats/settings in `./data/sunsync.db`, while API keys remain safely in the host PC's Windows Credential Manager (moving the folder never exports your keys).
 
 See [SECURITY.md](SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), and [docs/PRIVACY_AND_DATA_FLOW.md](docs/PRIVACY_AND_DATA_FLOW.md) for full details.
 

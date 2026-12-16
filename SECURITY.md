@@ -50,7 +50,7 @@ We aim to acknowledge reports within 72 hours and provide a remediation timeline
 - External links opened via `openUrl` are validated through `isSafeExternalUrl()` (`https:` / `http:` / `ms-settings:` allowlist).
 
 ### 4. Portable Mode Credential Behavior
-- Portable mode (`release/portable/SunSync.exe`) stores SQLite conversations, settings, and attachments in `./data/studylens.db` next to the executable.
+- Portable mode (`release/portable/SunSync.exe`) stores SQLite conversations, settings, and attachments in `./data/sunsync.db` next to the executable.
 - **Credentials remain in the current Windows user's Credential Manager**, NOT inside `./data/`. Moving the portable folder to another PC transfers conversations/settings without exporting your API keys or OAuth tokens.
 
 ### 5. Redacted Diagnostics

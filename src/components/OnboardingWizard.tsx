@@ -32,6 +32,19 @@ type GoogleAuthMode = 'apikey' | 'cloud_oauth';
 
 const OTHER_PROVIDERS: ProviderId[] = ['openai', 'anthropic', 'openrouter', 'deepseek'];
 
+function formatShortcutKeys(shortcut: string): string[] {
+  return shortcut
+    .split('+')
+    .map((part) => {
+      const p = part.trim();
+      if (p === 'CommandOrControl' || p === 'Ctrl') return 'Ctrl';
+      if (p === 'Backquote') return '`';
+      if (p === 'Backslash') return '\\';
+      return p;
+    })
+    .filter(Boolean);
+}
+
 export const OnboardingWizard: React.FC = () => {
   const {
     settings,
@@ -63,6 +76,7 @@ export const OnboardingWizard: React.FC = () => {
   const [testing, setTesting] = useState(false);
   const [testingStatus, setTestingStatus] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [customizeHotkey, setCustomizeHotkey] = useState(false);
   const testAbortRef = useRef<AbortController | null>(null);
 
   const handleCancelTest = () => {
@@ -703,16 +717,94 @@ export const OnboardingWizard: React.FC = () => {
               </div>
             </div>
 
-            <div className="space-y-1.5 rounded-xl border border-black/10 bg-surface-elevated p-3.5 dark:border-white/10">
-              <label className="block font-semibold text-ink">{o.hotkeyLabel}</label>
-              <input
-                type="text"
-                dir="ltr"
-                value={settings.hotkey}
-                onChange={(e) => updateSettings({ hotkey: e.target.value })}
-                className="w-full rounded-lg border border-black/10 bg-surface px-2.5 py-2 font-mono text-xs text-ink dark:border-white/10"
-              />
+            <div className="space-y-2.5 rounded-xl border border-black/10 bg-surface-elevated p-3.5 dark:border-white/10">
+              <div className="font-semibold text-ink">{o.hotkeyLabel}</div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-black/10 bg-surface px-3 py-2 dark:border-white/10">
+                  <span className="text-[11px] font-medium text-ink">
+                    {settings.language === 'he' ? 'לכידת מסך' : 'Capture Screen'}
+                  </span>
+                  <div dir="ltr" className="flex items-center gap-1">
+                    {formatShortcutKeys(settings.hotkey).map((key, idx, arr) => (
+                      <React.Fragment key={`${key}-${idx}`}>
+                        <kbd className="rounded-md border border-black/15 bg-surface-elevated px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink shadow-sm dark:border-white/15">
+                          {key}
+                        </kbd>
+                        {idx < arr.length - 1 && (
+                          <span className="text-[10px] text-ink-muted">+</span>
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-black/10 bg-surface px-3 py-2 dark:border-white/10">
+                  <span className="text-[11px] font-medium text-ink">
+                    {settings.language === 'he' ? 'פתיחה / הסתרה של הצ׳אט' : 'Open / Hide Chat'}
+                  </span>
+                  <div dir="ltr" className="flex items-center gap-1">
+                    {formatShortcutKeys(settings.toggleHotkey).map((key, idx, arr) => (
+                      <React.Fragment key={`${key}-${idx}`}>
+                        <kbd className="rounded-md border border-black/15 bg-surface-elevated px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink shadow-sm dark:border-white/15">
+                          {key}
+                        </kbd>
+                        {idx < arr.length - 1 && (
+                          <span className="text-[10px] text-ink-muted">+</span>
+                        )}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              </div>
               <p className="text-[11px] leading-relaxed text-ink-secondary">{o.hotkeyDesc}</p>
+
+              <label className="flex cursor-pointer select-none items-center gap-2 pt-1 text-[11px] text-ink-secondary hover:text-ink">
+                <input
+                  type="checkbox"
+                  checked={customizeHotkey}
+                  onChange={(e) => setCustomizeHotkey(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-black/20 accent-accent dark:border-white/20"
+                />
+                <span>
+                  {settings.language === 'he'
+                    ? 'שנה קיצור ברירת מחדל (אופציונלי)'
+                    : 'Customize default capture shortcut (optional)'}
+                </span>
+              </label>
+
+              {customizeHotkey && (
+                <div className="space-y-2 border-t border-black/10 pt-2.5 dark:border-white/10">
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { label: 'Ctrl + Shift + `', value: 'CommandOrControl+Shift+Backquote' },
+                        { label: 'Ctrl + Shift + \\', value: 'CommandOrControl+Shift+Backslash' },
+                        { label: 'Alt + Shift + S', value: 'Alt+Shift+S' },
+                      ] as const
+                    ).map((preset) => (
+                      <button
+                        key={preset.value}
+                        type="button"
+                        dir="ltr"
+                        onClick={() => updateSettings({ hotkey: preset.value })}
+                        className={`rounded-lg border px-2.5 py-1 font-mono text-[10px] transition ${
+                          settings.hotkey === preset.value
+                            ? 'border-accent bg-accent-soft text-accent'
+                            : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={settings.hotkey}
+                    onChange={(e) => updateSettings({ hotkey: e.target.value })}
+                    className="w-full rounded-lg border border-black/10 bg-surface px-2.5 py-1.5 font-mono text-[11px] text-ink dark:border-white/10"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="rounded-xl border border-accent/25 bg-accent-soft/40 p-3 text-[11px] leading-relaxed text-ink-secondary">

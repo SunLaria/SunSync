@@ -68,4 +68,4 @@ The following interactions depend on physical Windows hardware, GPU drivers, or 
   1. Enable Companion in Settings, scan QR on phone, verify pairing succeeds and `?pair=` disappears from URL bar.
   2. Switch PC Wi-Fi network; verify Companion server auto-restarts and updates IP/QR (or click **Refresh QR & Network**).
   3. Revoke device in Settings; verify phone WebSocket disconnects immediately and requires re-pairing.
-- [ ] **Portable Data Preservation:** Run `scripts/package-release.ps1` with existing `release/portable/data/studylens.db`; verify conversations and settings survive packaging intact.
+- [ ] **Portable Data Preservation:** Run `scripts/package-release.ps1` with existing `release/portable/data/sunsync.db`; verify conversations and settings survive packaging intact.

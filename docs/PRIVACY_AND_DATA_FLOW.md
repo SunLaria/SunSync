@@ -7,7 +7,7 @@ SunSync is designed as a **local-first** desktop application with **zero mandato
 | Data Category | Storage Location | Leaves Your PC? |
 | :--- | :--- | :--- |
 | **API Keys & Google OAuth Tokens** | Windows Credential Manager (`keyring` / `windows-native`) | Sent **only** directly to the specific AI provider's official API endpoint via Rust `ai_proxy.rs`. Never stored in SQLite, logs, or portable `./data/`. |
-| **Conversation History & Metadata** | Local SQLite (`%APPDATA%\com.sunsync.ai\studylens.db` or `./data/studylens.db` in portable mode) | Local only (optionally synced over your private LAN if you explicitly enable and pair Companion). |
+| **Conversation History & Metadata** | Local SQLite (`%APPDATA%\com.sunsync.ai\sunsync.db` or `./data/sunsync.db` in portable mode) | Local only (optionally synced over your private LAN if you explicitly enable and pair Companion). |
 | **App Settings & Local Usage Stats** | Local SQLite (`settings` table) | Local only. |
 | **Paired Companion Sessions** | Local SQLite (`companion_sessions` table — SHA-256 token hashes only) | Local only. |
 | **Diagnostic Ring Buffer** | In-memory Rust ring buffer (250 redacted entries max) | Exported only when the user explicitly clicks **Export Diagnostics** in Settings. |

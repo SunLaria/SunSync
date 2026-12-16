@@ -1,7 +1,8 @@
 //! Centralized backend configuration constants, limits, and security policies.
 
 pub const APP_NAME: &str = "SunSync";
-pub const DB_FILENAME: &str = "studylens.db";
+pub const DB_FILENAME: &str = "sunsync.db";
+pub const LEGACY_DB_FILENAME: &str = "studylens.db";
 pub const DB_SCHEMA_VERSION: i64 = 2;
 
 /// Network & AI proxy limits

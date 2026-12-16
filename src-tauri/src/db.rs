@@ -58,7 +58,7 @@ pub struct Database {
 /// Detects Portable Mode:
 /// If `portable.flag` exists next to the executable OR `--portable` CLI argument was passed,
 /// stores SQLite DB and config inside `<exe_dir>/data/`.
-/// Otherwise uses standard `%APPDATA%/StudyLensAI`.
+/// Otherwise uses standard `%APPDATA%/com.sunsync.ai`.
 pub fn resolve_data_dir(default_app_data_dir: PathBuf) -> (PathBuf, bool) {
     let cli_portable = std::env::args().any(|a| a == "--portable");
     if let Ok(exe_path) = std::env::current_exe() {
@@ -76,9 +76,49 @@ pub fn resolve_data_dir(default_app_data_dir: PathBuf) -> (PathBuf, bool) {
 }
 
 impl Database {
+    /// Seamlessly migrates a legacy `studylens.db` (plus WAL/SHM sidecars) to `sunsync.db`
+    /// without losing a single conversation, attachment, or setting.
+    fn migrate_legacy_db_if_needed(data_dir: &Path) {
+        let target = data_dir.join(crate::constants::DB_FILENAME);
+        let legacy = data_dir.join(crate::constants::LEGACY_DB_FILENAME);
+        if target.exists() || !legacy.exists() {
+            return;
+        }
+        // Flush any uncommitted WAL frames into the main DB file before renaming.
+        if let Ok(conn) = Connection::open(&legacy) {
+            let _ = conn.busy_timeout(std::time::Duration::from_secs(3));
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+        if std::fs::rename(&legacy, &target).is_ok() {
+            for suffix in ["-wal", "-shm"] {
+                let legacy_sidecar = data_dir.join(format!(
+                    "{}{}",
+                    crate::constants::LEGACY_DB_FILENAME,
+                    suffix
+                ));
+                if legacy_sidecar.exists() {
+                    let is_empty = std::fs::metadata(&legacy_sidecar)
+                        .map(|m| m.len() == 0)
+                        .unwrap_or(false);
+                    if is_empty {
+                        let _ = std::fs::remove_file(&legacy_sidecar);
+                    } else {
+                        let target_sidecar = data_dir.join(format!(
+                            "{}{}",
+                            crate::constants::DB_FILENAME,
+                            suffix
+                        ));
+                        let _ = std::fs::rename(&legacy_sidecar, &target_sidecar);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn open(data_dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir)
             .map_err(|e| format!("Failed to create data directory: {e}"))?;
+        Self::migrate_legacy_db_if_needed(data_dir);
         let db_path = data_dir.join(crate::constants::DB_FILENAME);
         let mut conn = Connection::open(&db_path)
             .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
@@ -764,5 +804,46 @@ mod tests {
             .unwrap();
         assert_eq!(c2.message_count, 1);
         assert_eq!(db.get_messages(&c2.id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn fresh_open_creates_sunsync_db_only() {
+        let tmp = std::env::temp_dir().join(format!("sunsync_test_fresh_{}", Uuid::new_v4()));
+        let db = Database::open(&tmp).unwrap();
+        assert!(tmp.join("sunsync.db").exists());
+        assert!(!tmp.join("studylens.db").exists());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn migrates_legacy_studylens_db_filename_with_wal() {
+        let tmp = std::env::temp_dir().join(format!("sunsync_test_legacy_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let legacy_path = tmp.join("studylens.db");
+        {
+            let mut conn = Connection::open(&legacy_path).unwrap();
+            Database::initialize_connection(&mut conn).unwrap();
+            let legacy_db = Database {
+                conn: Mutex::new(conn),
+            };
+            let conv = legacy_db
+                .create_conversation("Legacy Chat", "Math", "")
+                .unwrap();
+            legacy_db
+                .add_message(&conv.id, "user", "Saved before rename", None, None, &[])
+                .unwrap();
+        }
+        assert!(legacy_path.exists());
+
+        let migrated = Database::open(&tmp).unwrap();
+        assert!(tmp.join("sunsync.db").exists());
+        assert!(!legacy_path.exists());
+        let convs = migrated.list_conversations(10).unwrap();
+        assert_eq!(convs.len(), 1);
+        assert_eq!(convs[0].title, "Legacy Chat");
+        assert_eq!(migrated.get_messages(&convs[0].id).unwrap().len(), 1);
+        drop(migrated);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
