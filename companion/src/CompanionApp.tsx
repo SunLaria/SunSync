@@ -3,8 +3,12 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Folder,
+  FolderOpen,
   Lock,
   Menu,
   MessageSquare,
@@ -36,6 +40,25 @@ export const CompanionApp: React.FC = () => {
     const saved = localStorage.getItem('sunsync_companion_style');
     return saved === 'classic' ? 'classic' : 'glass';
   });
+  const [collapsedTopics, setCollapsedTopics] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem('sunsync_companion_collapsed_folders');
+      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const toggleTopicCollapsed = (topic: string) => {
+    setCollapsedTopics((prev) => {
+      const next = { ...prev, [topic]: !prev[topic] };
+      try {
+        localStorage.setItem('sunsync_companion_collapsed_folders', JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+      return next;
+    });
+  };
   const isHe = lang === 'he';
   const dir = isHe ? 'rtl' : 'ltr';
 
@@ -659,47 +682,67 @@ export const CompanionApp: React.FC = () => {
               {isHe ? 'אין עדיין שיחות מסונכרנות מהמחשב.' : 'No synced conversations yet.'}
             </div>
           ) : (
-            groupedConversations.map(([topic, items]) => (
-              <div key={topic}>
-                <div className="mb-1.5 flex items-center gap-1.5 px-1.5 text-[11px] font-semibold text-slate-300">
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
-                  <span className="truncate">{topic}</span>
-                  <span className="text-[10px] font-normal text-slate-500">({items.length})</span>
+            groupedConversations.map(([topic, items]) => {
+              const isCollapsed = !search.trim() && Boolean(collapsedTopics[topic]);
+              const CollapsedChevron = dir === 'rtl' ? ChevronLeft : ChevronRight;
+              return (
+                <div key={topic}>
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggleTopicCollapsed(topic)}
+                    className="mb-1 flex w-full items-center gap-1.5 rounded-lg px-1.5 py-1 text-start text-[11px] font-semibold text-slate-300 transition hover:bg-white/[0.06] hover:text-white"
+                  >
+                    {isCollapsed ? (
+                      <CollapsedChevron className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    )}
+                    {isCollapsed ? (
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                    ) : (
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                    )}
+                    <span className="truncate">{topic}</span>
+                    <span className="text-[10px] font-normal text-slate-500">({items.length})</span>
+                  </button>
+                  {!isCollapsed && (
+                    <div className="ms-3 space-y-1 border-s border-white/[0.12] ps-2.5">
+                      {items.map((conv) => {
+                        const active = conv.id === activeId;
+                        return (
+                          <button
+                            key={conv.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveId(conv.id);
+                              setSidebarOpen(false);
+                            }}
+                            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition ${
+                              active
+                                ? 'bg-indigo-500/20 text-white ring-1 ring-indigo-500/50'
+                                : 'text-slate-300 hover:bg-white/5'
+                            }`}
+                          >
+                            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-xs font-medium">{conv.title}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {isHe ? `${conv.messageCount} הודעות` : `${conv.messageCount} msgs`} ·{' '}
+                                {new Date(conv.updatedAt).toLocaleTimeString(isHe ? 'he-IL' : 'en-US', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-                <div className="ms-3 space-y-1 border-s border-white/[0.12] ps-2.5">
-                  {items.map((conv) => {
-                    const active = conv.id === activeId;
-                    return (
-                      <button
-                        key={conv.id}
-                        type="button"
-                        onClick={() => {
-                          setActiveId(conv.id);
-                          setSidebarOpen(false);
-                        }}
-                        className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-start transition ${
-                          active
-                            ? 'bg-indigo-500/20 text-white ring-1 ring-indigo-500/50'
-                            : 'text-slate-300 hover:bg-white/5'
-                        }`}
-                      >
-                        <MessageSquare className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium">{conv.title}</div>
-                          <div className="text-[10px] text-slate-400">
-                            {isHe ? `${conv.messageCount} הודעות` : `${conv.messageCount} msgs`} ·{' '}
-                            {new Date(conv.updatedAt).toLocaleTimeString(isHe ? 'he-IL' : 'en-US', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
         <div

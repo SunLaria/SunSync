@@ -4,7 +4,7 @@
 
 # SunSync
 
-**Ultra-lightweight Universal AI Study Assistant Overlay for Windows — built for live Zoom lectures, Stylus/Pen workflows, Multi-Monitor setups, and Real-Time Phone Companion Sync.**
+**Ultra-lightweight Universal AI Screen Assistant Overlay for Windows — capture and analyze anything on any screen (YouTube, IDEs, PDFs, browsers, apps, or live Zoom lectures) with global hotkeys, Windows Stylus/Pen support, and Real-Time Phone Companion Sync.**
 
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
 [![Rust](https://img.shields.io/badge/Rust-Native_Backend-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -15,7 +15,7 @@
 
 <br />
 
-<img src="docs/images/preview-zoom-overlay.png" alt="SunSync floating glass overlay over a live university Zoom Probability lecture" width="92%" />
+<img src="docs/images/preview-youtube-overlay.png" alt="SunSync floating glass HUD seamlessly above a fullscreen YouTube video without waking the Windows Taskbar" width="92%" />
 
 </div>
 
@@ -26,43 +26,57 @@
 
 ### Why SunSync?
 
-During a fast-paced university Zoom lecture, switching tabs, cropping screenshots, pasting into a browser, and losing your place on the slide breaks your focus.
+Whether you're watching a **fullscreen YouTube tutorial**, debugging code in **VS Code**, reading a dense **PDF or research paper**, browsing the web, or sitting in a **live Zoom/Teams lecture**, constantly alt-tabbing, cropping screenshots, and pasting into a browser breaks your flow.
 
-**SunSync** lives quietly in your Windows System Tray (< 1% CPU when idle, instant wake-up) and turns any formula, proof, graph, or code block on your screen into an instant AI explanation — with **one click of your Windows Stylus/Pen button or global hotkey**, optional **zero-clutter Companion streaming to your phone/tablet**, and **automatic vision-based topic organization**.
+**SunSync** runs quietly in your Windows System Tray (< 1% CPU when idle, instant zero-flicker wake-up) and floats effortlessly over **any application or fullscreen video** on Windows — turning any code block, formula, chart, error message, or slide on your screen into an instant AI answer with **one click of a global hotkey or Windows Stylus/Pen button**, optional **Phone/Tablet Companion streaming (`● LIVE`)**, and **collapsible topic-organized chat history**.
 
 ---
 
-### 📸 Real App Previews
+### 📸 Real Live App Previews — Works Everywhere on Windows
 
-#### 1. Instant Region Capture, Copy/Save & Cursor-Anchored Stylus Quick Menu
-Press `Ctrl + Shift + \`` (or click your **Windows Pen button**), drag around any formula or graph across any monitor, and tap **Copy** (lossless clipboard), **Save** (PNG/JPG), or an AI quick action — or set a **Default Action** to send automatically the moment you lift the pen.
+#### 1. Code & IDE Debugging (VS Code, JetBrains, Terminals & Docs)
+Capture any code snippet, stack trace, or diagram directly inside your editor — SunSync explains bugs, complexity, and fixes in a translucent HUD floating right alongside your work.
 
 <div align="center">
-  <img src="docs/images/preview-region-capture.png" alt="SunSync region selection and cursor-anchored quick menu with Copy and Save buttons over a Zoom Algorithms lecture" width="90%" />
+  <img src="docs/images/preview-vscode-overlay.png" alt="SunSync floating HUD debugging a Python binary search bug directly over VS Code" width="90%" />
 </div>
 
-#### 2. Dark & Light Themes — Modern Frosted Glass & Classic Cards
-Switch effortlessly between **Modern Frosted Glass** and **Classic Cards**, in both **Dark** and **Light** modes — complete with aligned Voice Typing (`Win + H`), live keyboard language switcher (`עב` / `EN`), inline **Cancel Thinking (`✕`)**, **Continue**, and compact **Retry** controls.
+#### 2. Instant Region Capture, Copy/Save & Cursor-Anchored Quick Menu
+Press `Ctrl + Shift + \`` (or click your **Windows Pen button**) from **anywhere on Windows**, drag across any monitor, and tap **Copy** (lossless clipboard for OneNote/Word/WhatsApp), **Save** (PNG/JPG), or an AI quick action — or configure a **Default Action** to fire automatically on release.
+
+<div align="center">
+  <img src="docs/images/preview-region-capture.png" alt="SunSync region selection and cursor-anchored quick menu with Copy and Save buttons" width="90%" />
+</div>
+
+#### 3. Great for Live Zoom / Teams Lectures & Academic PDFs Too
+Need a quick explanation during a fast-paced university lecture without losing the slide? SunSync stays cleanly excluded from screen sharing (`WDA_EXCLUDEFROMCAPTURE`) and organizes every capture automatically into collapsible subject folders.
+
+<div align="center">
+  <img src="docs/images/preview-zoom-overlay.png" alt="SunSync floating glass overlay over a live university Zoom Probability lecture" width="90%" />
+</div>
+
+#### 4. Dark & Light Themes — Modern Frosted Glass & Classic Cards
+Switch effortlessly between **Modern Frosted Glass** and **Classic Cards**, in both **Dark** and **Light** modes — complete with native **Windows Voice Typing (`Win + H`)**, live keyboard language switcher (`עב` / `EN`), inline **Cancel Thinking (`✕`)**, **Continue**, and compact **Retry** controls.
 
 <div align="center">
   <img src="docs/images/preview-themes.png" alt="SunSync Dark Glass, Light Glass, and Dark Classic themes side-by-side" width="90%" />
 </div>
 
-#### 3. Built for Windows Stylus / Pen Workflows
-Use a Surface, Lenovo, or Wacom stylus directly during live lectures: bind **`SunSyncCapture.exe`** to capture and **`SunSyncOpen.exe`** to toggle the floating chat HUD, scroll responses naturally with the pen, and long-press to select text.
+#### 5. Built for Windows Stylus / Pen Workflows
+Use a Surface, Lenovo, or Wacom stylus directly over any app: bind **`SunSyncCapture.exe`** to capture and **`SunSyncOpen.exe`** to toggle the floating chat HUD, scroll responses naturally with the pen, and long-press to select text.
 
 <div align="center">
   <img src="docs/images/preview-stylus-workflow.jpg" alt="Student using a Windows digital stylus pen on a 2-in-1 laptop with SunSync HUD and Phone Companion" width="90%" />
 </div>
 
-#### 4. Real-Time Phone / Tablet Companion (`● LIVE` Sync)
-Want to keep your lecture screen 100% unobstructed? Scan the built-in QR code (or enter the one-time **6-digit pairing code** in an iOS/Android Home Screen PWA) on the same Wi-Fi network. Capture slides silently on your PC while step-by-step LaTeX solutions stream live to your second screen — complete with Copy, Retry, Continue, Cancel Thinking, `- A +` font sizing, Glass/Classic themes, and remote follow-up questions.
+#### 6. Real-Time Phone / Tablet Companion (`● LIVE` Sync)
+Want to keep your PC screen 100% unobstructed? Scan the built-in QR code (or enter the one-time **6-digit pairing code** in an iOS/Android Home Screen PWA) on the same Wi-Fi network. Capture anything silently on your PC while answers stream live to your phone — complete with collapsible History folders, Copy, Retry, Continue, Cancel Thinking, `- A +` font sizing, Glass/Classic themes, and remote follow-up questions.
 
 <div align="center">
-  <img src="docs/images/preview-companion-sync.png" alt="Unobstructed Zoom Linear Algebra lecture on PC synced live to SunSync Companion on smartphone" width="90%" />
+  <img src="docs/images/preview-companion-sync.png" alt="Unobstructed PC screen synced live to SunSync Companion on smartphone" width="90%" />
 </div>
 
-#### 5. Native Windows Pen Settings & Zero-Click Workflow
+#### 7. Native Windows Pen Settings & Zero-Click Workflow
 When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a dedicated **Pen** tab with 1-click registration of both **`SunSyncCapture.exe`** and **`SunSyncOpen.exe`** into **Windows Pen & Windows Ink Settings**, custom default post-selection actions, and output routing preferences.
 
 <div align="center">
@@ -75,13 +89,13 @@ When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a de
 
 | Category | Capabilities |
 | :--- | :--- |
-| **⚡ Ultra-Lightweight Native Core** | Built with **Tauri v2 (Rust)** + **SQLite** + **Windows Credential Manager** (never stores plaintext keys). Single-instance tray app (~5 MB installer) where left-click always toggles the app cleanly and right-click opens the tray menu. |
-| **🤖 Unified Multi-Provider AI** | Switch anytime between **Google Gemini** (Native Desktop Google OAuth 2.0 PKCE *or* API Key), **OpenAI**, **Anthropic Claude**, **OpenRouter**, **DeepSeek**, and **100% Offline Local AI** (**Ollama / LM Studio**). Automatic live model discovery & priority fallback on startup. |
-| **🎯 DPI-Aware Multi-Monitor Capture** | Handles mixed DPI scaling (100% / 125% / 150%) and negative monitor coordinates. Choose **Freeze Screen** (catch fast slides) or **Live Screen** (keep video running underneath). Universal Drag & Drop for images, PDFs, code, and text. |
-| **🖊️ Native Windows Pen & Voice Support** | Automatically detects integrated & external pens (Windows Ink, Surface, Lenovo, Wacom). One-click registration of **`SunSyncCapture.exe`** (capture) and **`SunSyncOpen.exe`** (open/toggle chat) + `Ctrl + Shift + Tab` global toggle + **Windows Voice Typing (`Win + H`)** + live keyboard language switcher (`עב` / `EN`). |
-| **🧠 Vision-Aware Smart Topic Routing** | Inspects each newly captured screenshot against your active chat's topic: keeps related slides in the same conversation, or opens a freshly titled chat for a new subject while archiving the previous one cleanly in History. |
-| **🎨 Frosted Glass & Classic Themes** | Choose between **Modern Glass** (frosted translucent overlay & editorial answers) and **Classic Cards**, in both **Dark** and **Light** modes — on both PC and Companion. |
-| **📐 Academic Rendering & Bilingual UX** | Full Markdown + **KaTeX** LaTeX (`$...$` / `$$...$$`) + syntax-highlighted code blocks with 1-click Copy + automatic RTL/LTR (`dir="auto"`) + full **English & Hebrew** UI + `- A +` typography control + **Exclude from Screen Share** (`WDA_EXCLUDEFROMCAPTURE`). |
+| **⚡ Ultra-Lightweight Native HUD** | Built with **Tauri v2 (Rust)** + **SQLite** + **Windows Credential Manager**. Permanent zero-flicker floating HUD (`WS_EX_NOACTIVATE | WS_EX_TOPMOST`) that floats cleanly above **any app or fullscreen video (YouTube, Zoom, games, browsers)** without waking the Windows Taskbar or dismissing popups underneath. |
+| **🤖 Unified Multi-Provider AI** | Switch anytime between **Google Gemini** (Native Desktop Google OAuth 2.0 PKCE *or* API Key), **OpenAI**, **Anthropic Claude**, **OpenRouter**, **DeepSeek**, and **100% Offline Local AI** (**Ollama / LM Studio**). Verify-before-save credentials, automatic model discovery, mid-stream stall recovery, and deterministic priority fallback. |
+| **🎯 Universal DPI-Aware Multi-Monitor Capture** | Works across every monitor, mixed DPI scaling (100% / 125% / 150%), and negative coordinates. Choose **Freeze Screen** or **Live Screen** mode, instant lossless **Copy** & **Save** image buttons, and external-file Drag & Drop (images, PDFs, code, text). |
+| **🖊️ Native Windows Pen, Voice & Hotkeys** | Global capture (`Ctrl + Shift + \``), global open/toggle (`Ctrl + Shift + Tab`), auto-detected pen support with **`SunSyncCapture.exe`** + **`SunSyncOpen.exe`**, native **Windows Voice Typing (`Win + H`)**, and live silent keyboard language switcher (`עב` / `EN`). |
+| **🧠 Smart Topic Routing & Collapsible Folders** | Automatically categorizes completed exchanges into **collapsible topic folders** (in both Desktop & Companion) without delaying your answers, keeping related chats together and archiving previous topics cleanly. |
+| **🎨 Frosted Glass & Classic Themes** | Switch anytime between **Modern Glass** and **Classic Cards**, in both **Dark** and **Light** modes — on both PC and Companion. |
+| **📐 Bilingual Math, Code & Privacy** | Full Markdown + **KaTeX** LaTeX (`$...$` / `$$...$$`) + syntax-highlighted code blocks + automatic RTL/LTR (`dir="auto"`) + full **English & Hebrew** UI + `- A +` typography control + **Exclude from Screen Share** (`WDA_EXCLUDEFROMCAPTURE`). |
 
 ---
 
@@ -101,7 +115,7 @@ Download the latest release from the **[Releases](../../releases)** page — ava
 
 - **Local-First Architecture:** All conversation history and screenshots are stored locally in SQLite (WAL mode). Zero telemetry, zero mandatory cloud servers.
 - **Credential Isolation:** API keys and Google OAuth tokens are stored exclusively in **Windows Credential Manager** and never leave the Rust backend (`ai_proxy.rs` enforces provider-to-host allowlists and blocks HTTP redirects).
-- **Secure-by-Default LAN Companion:** Disabled by default on fresh installs. Enabling Companion in **Settings -> Companion** generates a short-lived, single-use cryptographic QR pairing code (`POST /api/pair`) exchanged for a revocable SHA-256-hashed session token. Manage and revoke paired devices anytime in Settings. Automatic Wi-Fi detection restarts the server and refreshes the QR when your network changes.
+- **Secure-by-Default LAN Companion:** Disabled by default on fresh installs. Enabling Companion in **Settings -> Mobile / Companion** generates a short-lived, single-use cryptographic **QR + 6-digit pairing code** (`POST /api/pair`) exchanged for a revocable SHA-256-hashed session token. Manage and revoke paired devices anytime in Settings. Automatic Wi-Fi detection restarts the server and refreshes the QR when your network changes.
 - **Portable Mode Note:** Portable builds store chats/settings in `./data/studylens.db`, while API keys remain safely in the host PC's Windows Credential Manager (moving the folder never exports your keys).
 
 See [SECURITY.md](SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), and [docs/PRIVACY_AND_DATA_FLOW.md](docs/PRIVACY_AND_DATA_FLOW.md) for full details.
@@ -116,10 +130,11 @@ See [SECURITY.md](SECURITY.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), an
 # 1. Install dependencies from lockfile
 npm ci
 
-# 2. Run type checking, Vitest frontend tests, and Rust security/unit tests
+# 2. Run type checking, Vitest frontend tests, Rust security/unit tests, and Clippy
 npx tsc --noEmit
 npm test
 cargo test --lib --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
 # 3. Run in development mode
 npm run build:companion
@@ -153,25 +168,24 @@ No `LICENSE` file has been applied yet pending repository owner selection (recom
 
 ### למה SunSync?
 
-באמצע הרצאה מהירה בזום, מעבר בין חלונות, חיתוך צילומי מסך, הדבקה בדפדפן ואיבוד הריכוז בשקף שוברים את רצף הלמידה.
+בין אם אתה צופה ב**סרטון YouTube במסך מלא**, מדבג קוד ב-**VS Code**, קורא **PDF או מאמר**, גולש בדפדפן, או נמצא ב**הרצאה חיה בזום / Teams** — מעבר חלונות, חיתוך צילומי מסך והדבקה בצ׳אט בדפדפן שוברים את הרצף והריכוז.
 
-**SunSync** רצה בשקט ב-System Tray של Windows (צריכת CPU אפסית במצב המתנה והתעוררות מיידית), ומאפשרת להפוך כל נוסחה, הוכחה, גרף או קטע קוד על המסך להסבר אקדמי מסודר — **בלחיצת כפתור אחת בעט הסטיילוס או במקלדת**, עם אפשרות לסנכרון חי ישירות לטלפון/טאבלט (**Companion LIVE**) בלי להסתיר את מסך ההרצאה, ומיון שיחות אוטומטי חכם לפי נושא התמונה.
+**SunSync** רצה בשקט ב-System Tray של Windows (צריכת CPU אפסית, פתיחה מיידית בלי הבהובים) וצפה בצורה חלקה מעל **כל תוכנה או וידאו במסך מלא** — כך שבלחיצת כפתור אחת (מקלדת או עט סטיילוס) אפשר ללכוד כל אזור על המסך ולקבל הסבר מיידי, להעתיק/לשמור את התמונה, לסנכרן בזמן אמת לטלפון (**Companion LIVE**), ולשמור הכל מסודר בתיקיות נושא מתקפלות.
 
 ---
 
 ### ✨ יכולות עיקריות
 
-- **⚡ קלילה ומהירה במיוחד (Tauri v2 + Rust):** קובץ התקנה ~5 MB, מסד נתונים SQLite מקומי, ושמירת מפתחות מאובטחת ב-Windows Credential Manager (לעולם לא נשמרים כטקסט גלוי).
-- **🤖 תמיכה מאוחדת בכל ספקי ה-AI:** **Google Gemini** (התחברות עם חשבון Google דרך OAuth 2.0 PKCE *או* מפתח API חינמי ב-AI Studio), **OpenAI**, **Anthropic Claude**, **OpenRouter**, **DeepSeek**, ו-**AI מקומי 100% אופליין** (**Ollama / LM Studio**) — עם עדכון מודלים אוטומטי בכל הפעלה ומעבר חכם בין מודלים לפי סדר עדיפויות.
-- **🎯 לכידת מסך מתקדמת (ריבוי מסכים ו-DPI מעורב):**
-  - בחירה בין **הקפאת מסך** (לתפיסת שקפים שמתחלפים מהר) לבין **מסך חי** (הווידאו ממשיך לרוץ מאחורי הבחירה).
-  - **תפריט פעולות צף ליד הסמן/העט** (ניתן להתאמה אישית והוספת פעולות) **או** בחירת **פעולת ברירת מחדל** שנשלחת אוטומטית ברגע שמשחררים את העט!
-  - גרירה ושחרור (Drag & Drop) של תמונות, קובצי PDF, קוד וטקסט ישירות לצ׳אט.
-- **🖊️ הגדרות עט חכמות ל-Windows:** זיהוי אוטומטי של עט/סטיילוס מחובר, רישום פעולת **`SunSync Capture`** (`SunSyncCapture.exe`) בלחיצה אחת ופתיחה ישירה של הגדרות העט של Windows לחיבור כפתור העט לצילום המסך המיוחד.
-- **📱 אפליקציית Companion לטלפון/טאבלט (LIVE Sync):** שרת מקומי מובנה ברשת הביתית + סריקת QR. התשובות זורמות בזמן אמת לטלפון עם כפתור **`LIVE`** (אדום כשמחובר, אפור כשמנותק), העתקה מותאמת ל-iPhone ו-Android, ניסיון חוזר, הגדלת/הקטנת פונט (`- A +`), ובחירה האם להקפיץ את הצ׳אט גם במחשב או להעביר ישירות לטלפון.
-- **🎨 ערכות עיצוב לבחירה (זכוכית מודרנית / קלאסי):** החלפה חופשית בהגדרות (במחשב וב-Companion) בין עיצוב זכוכית חלבית מודרני לבין עיצוב הכרטיסיות הקלאסי, במצב כהה או בהיר.
-- **🧠 זיהוי נושא חכם מתוך התמונה:** התוכנה מזהה את הנושא האקדמי מתוך צילום המסך ומשווה אותו לנושא הצ׳אט הפתוח — אם זה אותו נושא היא ממשיכה באותו צ׳אט, ואם עברת לקורס/נושא חדש היא פותחת צ׳אט חדש עם כותרת מתאימה ושומרת את הקודם בהיסטוריה.
-- **📐 עיצוב אקדמי מושלם לעברית ואנגלית:** תמיכה מלאה ב-Markdown, נוסחאות **LaTeX / KaTeX**, הדגשת קוד עם העתקה בלחיצה, יישור RTL/LTR אוטומטי לכל פסקה, והחרגה משיתוף מסך בזום (`WDA_EXCLUDEFROMCAPTURE`).
+- **⚡ חלון צף אוניברסלי (Floating HUD) מעל כל אפליקציה ומסך מלא:** עובד חלק מעל YouTube במסך מלא, VS Code, קבצי PDF, דפדפנים וזום — **בלי להקפיץ את שורת המשימות של Windows** ובלי לסגור חלונות או חלוניות שמתחתיו.
+- **🤖 תמיכה מאוחדת בכל ספקי ה-AI:** **Google Gemini** (התחברות Google OAuth 2.0 PKCE *או* מפתח API), **OpenAI**, **Anthropic Claude**, **OpenRouter**, **DeepSeek**, ו-**AI מקומי 100% אופליין** (**Ollama / LM Studio**) — עם בדיקת תקינות לפני שמירה, גילוי מודלים אוטומטי, התאוששות אוטומטית מתקיעות ומעבר חכם בין מודלים.
+- **🎯 לכידת מסך מהירה מכל מקום (ריבוי מסכים ו-DPI מעורב):**
+  - קיצור לכידה גלובלי (`Ctrl + Shift + \``) ופתיחה/הסתרה מיידית של הצ׳אט מכל מקום (`Ctrl + Shift + Tab`).
+  - כפתורי **העתק** (איכות מקורית ל-OneNote/Word/WhatsApp) ו-**שמור** (PNG/JPG) ישר מתפריט הלכידה בלי לקרוא ל-AI.
+  - בחירה בין **הקפאת מסך** ל-**מסך חי**, פעולת ברירת מחדל אוטומטית בשחרור העט, וגרירת קבצים מבחוץ (תמונות, PDF, קוד וטקסט).
+- **🖊️ תמיכה מלאה בעט/סטיילוס, הקלדה קולית ושפת מקלדת:** זיהוי אוטומטי של עט מחובר, שתי תוכניות ייעודיות להגדרות העט (**`SunSyncCapture.exe`** ו-**`SunSyncOpen.exe`**), גלילה טבעית בצ׳אט עם העט, **הקלדה קולית של Windows (`Win + H`)**, כפתור שפת מקלדת חיה (`עב` / `EN`), **ביטול חשיבה (`✕`)**, **המשך** ו-**חוזר**.
+- **📱 אפליקציית Companion מאובטחת לטלפון/טאבלט (`● LIVE`):** שרת LAN מובנה (כבוי כברירת מחדל עד הפעלה), צימוד חד-פעמי מאובטח באמצעות **QR או קוד 6 ספרות** (עובד מושלם גם מאפליקציית מסך הבית באייפון), סנכרון אוטומטי במעבר רשת Wi-Fi, וניהול/ניתוק מכשירים.
+- **🗂️ היסטוריה חכמה עם תיקיות מתקפלות (Collapsible Folders):** סיווג אוטומטי של שיחות לנושאים אחרי השלמת התשובה (0ms המתנה) ותיקיות נושא שנפתחות ומתקפלות בלחיצה — גם במחשב וגם ב-Companion.
+- **🎨 ערכות עיצוב (זכוכית מודרנית / קלאסי) במצב כהה ובהיר:** כולל **KaTeX / LaTeX**, הדגשת קוד, יישור RTL/LTR אוטומטי והחרגה משיתוף מסך (`WDA_EXCLUDEFROMCAPTURE`).
 
 ---
 

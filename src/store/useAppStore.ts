@@ -123,7 +123,9 @@ interface AppStoreState {
   selectConversation: (id: string) => Promise<void>;
   startNewConversation: () => void;
   renameConversation: (id: string, title: string, topic?: string) => Promise<void>;
+  renameTopicFolder: (ids: string[], newTopic: string) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
+  deleteConversations: (ids: string[]) => Promise<void>;
   moveRoutedMessagesToNewChat: () => Promise<void>;
   dismissRoutingNotice: () => void;
 
@@ -544,13 +546,32 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   renameConversation: async (id, title, topic) => {
     await tauriApi.dbUpdateConversation(id, { title, topic });
     await get().refreshConversations();
+    await tauriApi.companionBroadcast({ type: 'conversations_updated' }).catch(() => {});
+  },
+
+  renameTopicFolder: async (ids, newTopic) => {
+    const clean = newTopic.trim();
+    if (!clean || ids.length === 0) return;
+    for (const id of ids) {
+      await tauriApi.dbUpdateConversation(id, { topic: clean });
+    }
+    await get().refreshConversations();
+    await tauriApi.companionBroadcast({ type: 'conversations_updated' }).catch(() => {});
   },
 
   deleteConversation: async (id) => {
-    await tauriApi.dbDeleteConversation(id);
+    await get().deleteConversations([id]);
+  },
+
+  deleteConversations: async (ids) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    for (const id of ids) {
+      await tauriApi.dbDeleteConversation(id);
+    }
     const conversations = await tauriApi.dbListConversations(100);
     const active = get().activeConversationId;
-    if (active === id) {
+    if (active && idSet.has(active)) {
       if (conversations.length > 0) {
         const msgs = await tauriApi.dbGetMessages(conversations[0].id);
         set({ conversations, activeConversationId: conversations[0].id, messages: msgs });
@@ -560,6 +581,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     } else {
       set({ conversations });
     }
+    await tauriApi.companionBroadcast({ type: 'conversations_updated' }).catch(() => {});
   },
 
   moveRoutedMessagesToNewChat: async () => {
