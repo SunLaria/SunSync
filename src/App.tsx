@@ -57,7 +57,7 @@ export const App: React.FC = () => {
   // Clear the CSS animation transform once open finishes so native Win32 resizing is silky smooth
   useEffect(() => {
     if (animState !== 'opening') return;
-    const t = window.setTimeout(() => setAnimState('idle'), 190);
+    const t = window.setTimeout(() => setAnimState('idle'), 130);
     return () => window.clearTimeout(t);
   }, [animState]);
 
@@ -84,7 +84,7 @@ export const App: React.FC = () => {
           }
         });
       });
-    }, 150);
+    }, 115);
   }, [cancelPendingClose]);
 
   useEffect(() => {

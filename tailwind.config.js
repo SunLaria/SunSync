@@ -45,9 +45,9 @@ export default {
         },
       },
       animation: {
-        'panel-in': 'slideDownIn 170ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
-        'panel-out': 'slideUpOut 145ms cubic-bezier(0.4, 0, 1, 1) forwards',
-        'pop-in': 'popIn 150ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
+        'panel-in': 'slideDownIn 115ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
+        'panel-out': 'slideUpOut 110ms cubic-bezier(0.4, 0, 1, 1) forwards',
+        'pop-in': 'popIn 130ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
       },
     },
   },

@@ -282,9 +282,9 @@ pub async fn start_region_capture(
             .unwrap_or(true),
     };
 
-    // Wait 240ms when hiding our panel so Windows DWM removes its drop shadow;
+    // Wait 90ms when hiding our panel so Windows DWM removes its drop shadow;
     // when already hidden (e.g. fullscreen YouTube hotkey), start capture near-instantly!
-    let settle_ms = if had_visible_window { 240 } else { 20 };
+    let settle_ms = if had_visible_window { 90 } else { 10 };
     tokio::time::sleep(Duration::from_millis(settle_ms)).await;
 
     let (bounds, payload) = if should_freeze {
@@ -422,7 +422,7 @@ pub async fn capture_full_virtual_screen(
         let _ = hide_tx.send(had_visible);
     });
     let had_visible = hide_rx.await.unwrap_or(false);
-    tokio::time::sleep(Duration::from_millis(if had_visible { 240 } else { 20 })).await;
+    tokio::time::sleep(Duration::from_millis(if had_visible { 90 } else { 10 })).await;
 
     let shot = tokio::task::spawn_blocking(|| {
         let captured = capture::capture_virtual_screen()?;
@@ -469,6 +469,12 @@ pub async fn complete_region_capture(
         ),
     );
 
+    // Grab frozen buffer immediately so cropping/JPEG encoding can run IN PARALLEL with hiding the overlay!
+    let frozen_capture = {
+        let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
+        guard.take()
+    };
+
     // Hide overlay synchronously on UI thread (via Win32 SW_HIDE) & ensure external app keeps focus
     let (hide_tx, hide_rx) = tokio::sync::oneshot::channel::<()>();
     let app_hide = app.clone();
@@ -478,35 +484,42 @@ pub async fn complete_region_capture(
         }
         let _ = hide_tx.send(());
     });
-    let _ = hide_rx.await;
 
-    let frozen_capture = {
-        let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
-        guard.take()
+    let shot = if let Some(captured) = frozen_capture {
+        // Frozen mode: crop & compress concurrently while overlay hides -> near-zero transition latency!
+        let crop_task =
+            tokio::task::spawn_blocking(move || capture::crop_and_compress(&captured, region, 1600));
+        let _ = hide_rx.await;
+        crop_task
+            .await
+            .map_err(|e| {
+                let msg = format!("Crop thread error: {e}");
+                diagnostics::record("error", "capture", &msg);
+                msg
+            })?
+            .map_err(|e| {
+                diagnostics::record("error", "capture", format!("Crop failed: {e}"));
+                e
+            })?
+    } else {
+        // Live Screen mode: overlay already painted transparent before SW_HIDE; brief 35ms settle then snap
+        let _ = hide_rx.await;
+        tokio::time::sleep(Duration::from_millis(35)).await;
+        let captured = tokio::task::spawn_blocking(capture::capture_virtual_screen)
+            .await
+            .map_err(|e| format!("Live capture thread panicked: {e}"))??;
+        tokio::task::spawn_blocking(move || capture::crop_and_compress(&captured, region, 1600))
+            .await
+            .map_err(|e| {
+                let msg = format!("Crop thread error: {e}");
+                diagnostics::record("error", "capture", &msg);
+                msg
+            })?
+            .map_err(|e| {
+                diagnostics::record("error", "capture", format!("Crop failed: {e}"));
+                e
+            })?
     };
-
-    let captured = match frozen_capture {
-        Some(buf) => buf,
-        None => {
-            // Live Screen mode: wait 160ms so the overlay scrim & quick menu disappear cleanly, then snap live screen
-            tokio::time::sleep(Duration::from_millis(160)).await;
-            tokio::task::spawn_blocking(capture::capture_virtual_screen)
-                .await
-                .map_err(|e| format!("Live capture thread panicked: {e}"))??
-        }
-    };
-
-    let shot = tokio::task::spawn_blocking(move || capture::crop_and_compress(&captured, region, 1600))
-        .await
-        .map_err(|e| {
-            let msg = format!("Crop thread error: {e}");
-            diagnostics::record("error", "capture", &msg);
-            msg
-        })?
-        .map_err(|e| {
-            diagnostics::record("error", "capture", format!("Crop failed: {e}"));
-            e
-        })?;
 
     diagnostics::record(
         "info",
@@ -564,7 +577,7 @@ async fn finalize_cropped_rgba(
     let captured = match frozen_capture {
         Some(buf) => buf,
         None => {
-            tokio::time::sleep(Duration::from_millis(160)).await;
+            tokio::time::sleep(Duration::from_millis(35)).await;
             tokio::task::spawn_blocking(capture::capture_virtual_screen)
                 .await
                 .map_err(|e| format!("Live capture thread panicked: {e}"))??

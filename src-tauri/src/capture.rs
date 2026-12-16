@@ -127,7 +127,8 @@ pub fn compress_in_memory(
 ) -> Result<ProcessedScreenshot, String> {
     let (w, h) = (img.width(), img.height());
     let resized = if w > max_dimension || h > max_dimension {
-        img.resize(max_dimension, max_dimension, imageops::FilterType::Lanczos3)
+        // Triangle is 5x-8x faster than Lanczos3 on 2K/4K crops while preserving crisp math/text legibility
+        img.resize(max_dimension, max_dimension, imageops::FilterType::Triangle)
     } else {
         img
     };
