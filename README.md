@@ -11,7 +11,7 @@
 [![React 18](https://img.shields.io/badge/React-18_+_TypeScript-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![Windows 10/11](https://img.shields.io/badge/Windows-10_%2F_11-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#installation--quick-start)
 
-[🇺🇸 English](#-english) · [🇮🇱 עברית](#-עברית) · [⬇️ Releases](../../releases)
+[🇺🇸 English](#english) · [🇮🇱 עברית](#hebrew) · [⬇️ Releases](https://github.com/SunLaria/SunSync/releases)
 
 <br />
 
@@ -21,7 +21,7 @@
 
 ---
 
-<a id="-english"></a>
+<a id="english"></a>
 ## 🇺🇸 English
 
 ### Why SunSync?
@@ -42,7 +42,7 @@ Capture any code snippet, stack trace, or diagram directly inside your editor �
 </div>
 
 #### 2. Instant Region Capture, Copy/Save & Cursor-Anchored Quick Menu
-Press `Ctrl + Shift + \`` (or click your **Windows Pen button**) from **anywhere on Windows**, drag across any monitor, and tap **Copy** (lossless clipboard for OneNote/Word/WhatsApp), **Save** (PNG/JPG), or an AI quick action — or configure a **Default Action** to fire automatically on release.
+Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>&#96;</kbd> (or click your **Windows Pen button**) from **anywhere on Windows**, drag across any monitor, and tap **Copy** (lossless clipboard for OneNote/Word/WhatsApp), **Save** (PNG/JPG), or an AI quick action — or configure a **Default Action** to fire automatically on release.
 
 <div align="center">
   <img src="docs/images/preview-region-capture.png" alt="SunSync region selection and cursor-anchored quick menu with Copy and Save buttons" width="90%" />
@@ -56,7 +56,7 @@ Need a quick explanation during a fast-paced university lecture without losing t
 </div>
 
 #### 4. Dark & Light Themes — Modern Frosted Glass & Classic Cards
-Switch effortlessly between **Modern Frosted Glass** and **Classic Cards**, in both **Dark** and **Light** modes — complete with native **Windows Voice Typing (`Win + H`)**, live keyboard language switcher (`עב` / `EN`), inline **Cancel Thinking (`✕`)**, **Continue**, and compact **Retry** controls.
+Switch effortlessly between **Modern Frosted Glass** and **Classic Cards**, in both **Dark** and **Light** modes — complete with native **Windows Voice Typing** (<kbd>Win</kbd> + <kbd>H</kbd>), live keyboard language switcher (`עב` / `EN`), inline **Cancel Thinking (`✕`)**, **Continue**, and compact **Retry** controls.
 
 <div align="center">
   <img src="docs/images/preview-themes.png" alt="SunSync Dark Glass, Light Glass, and Dark Classic themes side-by-side" width="90%" />
@@ -89,10 +89,10 @@ When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a de
 
 | Category | Capabilities |
 | :--- | :--- |
-| **⚡ Ultra-Lightweight Native HUD** | Built with **Tauri v2 (Rust)** + **SQLite** + **Windows Credential Manager**. Permanent zero-flicker floating HUD (`WS_EX_NOACTIVATE | WS_EX_TOPMOST`) that floats cleanly above **any app or fullscreen video (YouTube, Zoom, games, browsers)** without waking the Windows Taskbar or dismissing popups underneath. |
+| **⚡ Ultra-Lightweight Native HUD** | Built with **Tauri v2 (Rust)** + **SQLite** + **Windows Credential Manager**. Permanent zero-flicker floating HUD (`WS_EX_NOACTIVATE` + `WS_EX_TOPMOST`) that floats cleanly above **any app or fullscreen video (YouTube, Zoom, games, browsers)** without waking the Windows Taskbar or dismissing popups underneath. |
 | **🤖 Unified Multi-Provider AI** | Switch anytime between **Google Gemini** (Native Desktop Google OAuth 2.0 PKCE *or* API Key), **OpenAI**, **Anthropic Claude**, **OpenRouter**, **DeepSeek**, and **100% Offline Local AI** (**Ollama / LM Studio**). Verify-before-save credentials, automatic model discovery, mid-stream stall recovery, and deterministic priority fallback. |
-| **🎯 Universal DPI-Aware Multi-Monitor Capture** | Works across every monitor, mixed DPI scaling (100% / 125% / 150%), and negative coordinates. Choose **Freeze Screen** or **Live Screen** mode, instant lossless **Copy** & **Save** image buttons, and external-file Drag & Drop (images, PDFs, code, text). |
-| **🖊️ Native Windows Pen, Voice & Hotkeys** | Global capture (`Ctrl + Shift + \``), global open/toggle (`Ctrl + Shift + Tab`), auto-detected pen support with **`SunSyncCapture.exe`** + **`SunSyncOpen.exe`**, native **Windows Voice Typing (`Win + H`)**, and live silent keyboard language switcher (`עב` / `EN`). |
+| **🎯 Universal DPI-Aware Multi-Monitor Capture** | Works across every monitor, mixed DPI scaling (100% / 125% / 150%), and negative coordinates. Crisp lossless fast-PNG region captures for sharp text/code/LaTeX, **Freeze Screen** or **Live Screen** mode, instant lossless **Copy** & **Save** image buttons, and external-file Drag & Drop (images, PDFs, code, text). |
+| **🖊️ Native Windows Pen, Voice & Hotkeys** | Global capture (<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>&#96;</kbd>), global open/toggle (<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Tab</kbd>), auto-detected pen support with **`SunSyncCapture.exe`** + **`SunSyncOpen.exe`**, native **Windows Voice Typing** (<kbd>Win</kbd> + <kbd>H</kbd>), and live silent keyboard language switcher (`עב` / `EN`). |
 | **🧠 Smart Topic Routing & Collapsible Folders** | Automatically categorizes completed exchanges into **collapsible topic folders** (in both Desktop & Companion) without delaying your answers, keeping related chats together and archiving previous topics cleanly. |
 | **🎨 Frosted Glass & Classic Themes** | Switch anytime between **Modern Glass** and **Classic Cards**, in both **Dark** and **Light** modes — on both PC and Companion. |
 | **📐 Bilingual Math, Code & Privacy** | Full Markdown + **KaTeX** LaTeX (`$...$` / `$$...$$`) + syntax-highlighted code blocks + automatic RTL/LTR (`dir="auto"`) + full **English & Hebrew** UI + `- A +` typography control + **Exclude from Screen Share** (`WDA_EXCLUDEFROMCAPTURE`). |
@@ -101,7 +101,7 @@ When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a de
 
 ### ⬇️ Installation & Quick Start
 
-Download the latest release from the **[Releases](../../releases)** page — available in **two formats**:
+Download the latest release from the **[Releases](https://github.com/SunLaria/SunSync/releases)** page — available in **two formats**:
 
 1. **Portable Edition (`SunSync-Portable.zip`) — Zero Install:**
    - Extract anywhere and run `SunSync.exe`.
@@ -161,14 +161,14 @@ No `LICENSE` file has been applied yet pending repository owner selection (recom
 
 ---
 
-<a id="-עברית"></a>
+<a id="hebrew"></a>
 <div dir="rtl">
 
 ## 🇮🇱 עברית
 
 ### למה SunSync?
 
-בין אם אתה צופה ב**סרטון YouTube במסך מלא**, מדבג קוד ב-**VS Code**, קורא **PDF או מאמר**, גולש בדפדפן, או נמצא ב**הרצאה חיה בזום / Teams** — מעבר חלונות, חיתוך צילומי מסך והדבקה בצ׳אט בדפדפן שוברים את הרצף והריכוז.
+בין אם אתה צופה **בסרטון YouTube במסך מלא**, מדבג קוד ב-**VS Code**, קורא **PDF או מאמר**, גולש בדפדפן, או נמצא **בהרצאה חיה בזום / Teams** — מעבר חלונות, חיתוך צילומי מסך והדבקה בצ׳אט בדפדפן שוברים את הרצף והריכוז.
 
 **SunSync** רצה בשקט ב-System Tray של Windows (צריכת CPU אפסית, פתיחה מיידית בלי הבהובים) וצפה בצורה חלקה מעל **כל תוכנה או וידאו במסך מלא** — כך שבלחיצת כפתור אחת (מקלדת או עט סטיילוס) אפשר ללכוד כל אזור על המסך ולקבל הסבר מיידי, להעתיק/לשמור את התמונה, לסנכרן בזמן אמת לטלפון (**Companion LIVE**), ולשמור הכל מסודר בתיקיות נושא מתקפלות.
 
@@ -178,11 +178,11 @@ No `LICENSE` file has been applied yet pending repository owner selection (recom
 
 - **⚡ חלון צף אוניברסלי (Floating HUD) מעל כל אפליקציה ומסך מלא:** עובד חלק מעל YouTube במסך מלא, VS Code, קבצי PDF, דפדפנים וזום — **בלי להקפיץ את שורת המשימות של Windows** ובלי לסגור חלונות או חלוניות שמתחתיו.
 - **🤖 תמיכה מאוחדת בכל ספקי ה-AI:** **Google Gemini** (התחברות Google OAuth 2.0 PKCE *או* מפתח API), **OpenAI**, **Anthropic Claude**, **OpenRouter**, **DeepSeek**, ו-**AI מקומי 100% אופליין** (**Ollama / LM Studio**) — עם בדיקת תקינות לפני שמירה, גילוי מודלים אוטומטי, התאוששות אוטומטית מתקיעות ומעבר חכם בין מודלים.
-- **🎯 לכידת מסך מהירה מכל מקום (ריבוי מסכים ו-DPI מעורב):**
-  - קיצור לכידה גלובלי (`Ctrl + Shift + \``) ופתיחה/הסתרה מיידית של הצ׳אט מכל מקום (`Ctrl + Shift + Tab`).
-  - כפתורי **העתק** (איכות מקורית ל-OneNote/Word/WhatsApp) ו-**שמור** (PNG/JPG) ישר מתפריט הלכידה בלי לקרוא ל-AI.
+- **🎯 לכידת מסך חדה ומהירה מכל מקום (ריבוי מסכים ו-DPI מעורב):**
+  - קיצור לכידה גלובלי (<span dir="ltr"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>&#96;</kbd></span>) ופתיחה/הסתרה מיידית של הצ׳אט מכל מקום (<span dir="ltr"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Tab</kbd></span>).
+  - לכידות אזור ב-PNG חד ללא איבוד איכות (לטקסט קטן, קוד ונוסחאות) וכפתורי **העתק** (איכות מקורית ל-OneNote/Word/WhatsApp) ו-**שמור** (PNG/JPG) ישר מתפריט הלכידה בלי לקרוא ל-AI.
   - בחירה בין **הקפאת מסך** ל-**מסך חי**, פעולת ברירת מחדל אוטומטית בשחרור העט, וגרירת קבצים מבחוץ (תמונות, PDF, קוד וטקסט).
-- **🖊️ תמיכה מלאה בעט/סטיילוס, הקלדה קולית ושפת מקלדת:** זיהוי אוטומטי של עט מחובר, שתי תוכניות ייעודיות להגדרות העט (**`SunSyncCapture.exe`** ו-**`SunSyncOpen.exe`**), גלילה טבעית בצ׳אט עם העט, **הקלדה קולית של Windows (`Win + H`)**, כפתור שפת מקלדת חיה (`עב` / `EN`), **ביטול חשיבה (`✕`)**, **המשך** ו-**חוזר**.
+- **🖊️ תמיכה מלאה בעט/סטיילוס, הקלדה קולית ושפת מקלדת:** זיהוי אוטומטי של עט מחובר, שתי תוכניות ייעודיות להגדרות העט (**`SunSyncCapture.exe`** ו-**`SunSyncOpen.exe`**), גלילה טבעית בצ׳אט עם העט, **הקלדה קולית של Windows** (<span dir="ltr"><kbd>Win</kbd> + <kbd>H</kbd></span>), כפתור שפת מקלדת חיה (`עב` / `EN`), **ביטול חשיבה (`✕`)**, **המשך** ו-**חוזר**.
 - **📱 אפליקציית Companion מאובטחת לטלפון/טאבלט (`● LIVE`):** שרת LAN מובנה (כבוי כברירת מחדל עד הפעלה), צימוד חד-פעמי מאובטח באמצעות **QR או קוד 6 ספרות** (עובד מושלם גם מאפליקציית מסך הבית באייפון), סנכרון אוטומטי במעבר רשת Wi-Fi, וניהול/ניתוק מכשירים.
 - **🗂️ היסטוריה חכמה עם תיקיות מתקפלות (Collapsible Folders):** סיווג אוטומטי של שיחות לנושאים אחרי השלמת התשובה (0ms המתנה) ותיקיות נושא שנפתחות ומתקפלות בלחיצה — גם במחשב וגם ב-Companion.
 - **🎨 ערכות עיצוב (זכוכית מודרנית / קלאסי) במצב כהה ובהיר:** כולל **KaTeX / LaTeX**, הדגשת קוד, יישור RTL/LTR אוטומטי והחרגה משיתוף מסך (`WDA_EXCLUDEFROMCAPTURE`).
@@ -191,7 +191,7 @@ No `LICENSE` file has been applied yet pending repository owner selection (recom
 
 ### ⬇️ הורדה והפעלה מהירה
 
-ניתן להוריד את הגרסה האחרונה מעמוד ה-**[Releases](../../releases)** בשתי גרסאות:
+ניתן להוריד את הגרסה האחרונה מעמוד ה-**[Releases](https://github.com/SunLaria/SunSync/releases)** בשתי גרסאות:
 
 1. **גרסת Portable ללא התקנה (`SunSync-Portable.zip`):** חילוץ והפעלה מיידית של `SunSync.exe` — כל ההיסטוריה וההגדרות נשמרות בתיקייה המקומית `./data/`.
 2. **קובץ התקנה מלא ל-Windows (`SunSync-Setup.exe` או `SunSync.msi`):** התקנה נקייה עם קיצור בתפריט ההתחלה והפעלה אוטומטית עם Windows.

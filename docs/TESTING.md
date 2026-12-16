@@ -60,7 +60,7 @@ Every pull request and push to `main` runs:
 
 The following interactions depend on physical Windows hardware, GPU drivers, or mobile LAN devices and must be manually verified before publishing a release:
 
-- [ ] **Multi-monitor mixed DPI (100% + 125% / 150%) & negative coordinates:** Trigger `Ctrl+Shift+\`` across secondary monitor left of primary; verify crop aligns precisely with selection.
+- [ ] **Multi-monitor mixed DPI (100% + 125% / 150%) & negative coordinates:** Trigger <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>&#96;</kbd> across secondary monitor left of primary; verify crop aligns precisely with selection.
 - [ ] **Fullscreen YouTube / Zoom overlay behavior:** Trigger region capture while YouTube is fullscreen; verify SunSync appears above the video **without** surfacing the Windows Taskbar until clicked.
 - [ ] **Windows Pen / Stylus workflow:** Click pen top button mapped to `SunSyncCapture.exe`; verify single-instance capture triggers cleanly and stylus drag scrolls chat without accidental text selection.
 - [ ] **Screen-Share Exclusion (`WDA_EXCLUDEFROMCAPTURE`):** Share full desktop in Zoom/Teams; verify SunSync panel is invisible to viewers.

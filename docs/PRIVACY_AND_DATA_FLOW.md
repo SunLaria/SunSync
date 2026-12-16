@@ -14,7 +14,7 @@ SunSync is designed as a **local-first** desktop application with **zero mandato
 
 ## 2. Screenshot Lifecycle & Privacy Guarantees
 
-1. **User-Triggered Only:** SunSync never captures the screen in the background. Capture starts only when the user presses the global shortcut (`Ctrl+Shift+\``), clicks the Capture button, or invokes `SunSyncCapture.exe` via Windows Pen.
+1. **User-Triggered Only:** SunSync never captures the screen in the background. Capture starts only when the user presses the global shortcut (<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>&#96;</kbd>), clicks the Capture button, or invokes `SunSyncCapture.exe` via Windows Pen.
 2. **Immediate Crop & Release:** In Freeze mode, a temporary in-memory monitor snapshot is held only while the region-selection overlay is open. As soon as the user selects a region (or cancels via `Esc`), only the user-selected cropped JPEG is retained and the full-screen buffer is discarded.
 3. **Explicit Transmission:** The cropped image is sent **only** to the user-selected AI provider (or local Ollama/LM Studio server for 100% offline privacy) when the user triggers an action or sends a chat message.
 4. **Screen-Share Exclusion:** When "Exclude from Screen Share" is enabled, SunSync applies Win32 `SetWindowDisplayAffinity(..., WDA_EXCLUDEFROMCAPTURE)` so the overlay does not appear in Zoom/Teams screen shares.
