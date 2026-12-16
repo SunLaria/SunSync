@@ -1,6 +1,7 @@
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use image::codecs::jpeg::JpegEncoder;
-use image::{imageops, DynamicImage, RgbaImage};
+use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncoder};
+use image::{imageops, DynamicImage, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use xcap::Monitor;
@@ -118,8 +119,8 @@ pub fn capture_virtual_screen() -> Result<CapturedVirtualScreen, String> {
     })
 }
 
-/// Encodes a DynamicImage in-memory with smart max-dimension downscaling & JPEG quality
-/// to keep AI latency and token usage minimal while preserving sharp math/text legibility.
+/// Encodes a DynamicImage in-memory with smart max-dimension downscaling & crisp encoding
+/// to preserve razor-sharp math/code legibility while keeping AI payload size fast.
 pub fn compress_in_memory(
     img: DynamicImage,
     max_dimension: u32,
@@ -127,8 +128,8 @@ pub fn compress_in_memory(
 ) -> Result<ProcessedScreenshot, String> {
     let (w, h) = (img.width(), img.height());
     let resized = if w > max_dimension || h > max_dimension {
-        // Triangle is 5x-8x faster than Lanczos3 on 2K/4K crops while preserving crisp math/text legibility
-        img.resize(max_dimension, max_dimension, imageops::FilterType::Triangle)
+        // CatmullRom bicubic preserves sharp math/text edges while staying ~3x faster than Lanczos3
+        img.resize(max_dimension, max_dimension, imageops::FilterType::CatmullRom)
     } else {
         img
     };
@@ -149,6 +150,50 @@ pub fn compress_in_memory(
         width: final_w,
         height: final_h,
     })
+}
+
+/// Encodes a cropped region as 100% lossless fast PNG for small/medium captures (zero JPEG blur
+/// on dark-mode text, code, and tiny LaTeX formulas), falling back to crisp JPEG-94 for huge crops.
+pub fn compress_region_crisp(
+    img: DynamicImage,
+    max_dimension: u32,
+) -> Result<ProcessedScreenshot, String> {
+    let (w, h) = (img.width(), img.height());
+    let resized = if w > max_dimension || h > max_dimension {
+        img.resize(max_dimension, max_dimension, imageops::FilterType::CatmullRom)
+    } else {
+        img
+    };
+
+    let final_w = resized.width();
+    let final_h = resized.height();
+    let pixels = (final_w as u64) * (final_h as u64);
+
+    // For typical region crops (<= 1.1M pixels, e.g. ~1200x900), lossless fast PNG gives
+    // pixel-perfect text & formula sharpness with tiny size (~60-220 KB) and ~20ms encode time.
+    if pixels <= 1_100_000 {
+        let rgb = resized.to_rgb8();
+        let mut buf = Vec::with_capacity(96 * 1024);
+        let encoder = PngEncoder::new_with_quality(
+            Cursor::new(&mut buf),
+            CompressionType::Fast,
+            PngFilterType::Sub,
+        );
+        if encoder
+            .write_image(rgb.as_raw(), final_w, final_h, image::ExtendedColorType::Rgb8)
+            .is_ok()
+            && buf.len() <= 900 * 1024
+        {
+            return Ok(ProcessedScreenshot {
+                mime_type: "image/png".to_string(),
+                data_base64: BASE64.encode(&buf),
+                width: final_w,
+                height: final_h,
+            });
+        }
+    }
+
+    compress_in_memory(resized, max_dimension, 94)
 }
 
 /// Quickly reads virtual desktop bounds & monitor rects without freezing/capturing pixels
@@ -218,7 +263,7 @@ pub fn build_overlay_preview(captured: &CapturedVirtualScreen) -> Result<Capture
     } else {
         DynamicImage::ImageRgba8(captured.image.clone())
     };
-    let preview = compress_in_memory(preview_dyn, max_dim, 78)?;
+    let preview = compress_in_memory(preview_dyn, max_dim, 88)?;
     Ok(CaptureSessionPayload {
         preview_base64: Some(preview.data_base64),
         preview_mime: Some(preview.mime_type),
@@ -254,14 +299,14 @@ pub fn crop_rgba(
     Ok(imageops::crop_imm(&captured.image, x, y, w, h).to_image())
 }
 
-/// Crops a normalized region from the frozen virtual screen in memory and compresses it for AI vision.
+/// Crops a normalized region from the frozen virtual screen in memory and encodes it crisply for AI vision.
 pub fn crop_and_compress(
     captured: &CapturedVirtualScreen,
     region: NormalizedRegion,
     max_dimension: u32,
 ) -> Result<ProcessedScreenshot, String> {
     let cropped = crop_rgba(captured, region)?;
-    compress_in_memory(DynamicImage::ImageRgba8(cropped), max_dimension, 84)
+    compress_region_crisp(DynamicImage::ImageRgba8(cropped), max_dimension)
 }
 
 /// Builds a standard Windows `CF_DIB` buffer (40-byte BITMAPINFOHEADER + bottom-up 32-bit BGRA pixels)

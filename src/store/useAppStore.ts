@@ -992,7 +992,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
                 set({ conversations: refreshed });
               }
               await tauriApi
-                .companionBroadcast({ type: 'conversations_updated' })
+                .companionBroadcast({
+                  type: 'conversation_changed',
+                  conversation_id: newConv.id,
+                })
                 .catch(() => {});
             } else if (decision.shouldUpdateExistingMeta) {
               await tauriApi.dbUpdateConversation(originConvId, {

@@ -127,6 +127,9 @@ export const CompanionApp: React.FC = () => {
   const lastTurnCountRef = useRef(0);
   const lastConvIdRef = useRef<string | null>(null);
   const lastNudgedAssistantIdRef = useRef<string | null>(null);
+  const pendingNewTurnScrollRef = useRef(false);
+  const pendingRoutingAlignRef = useRef(false);
+  const userTouchedScrollRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers } =
     usePenScroll(scrollRef);
@@ -319,6 +322,28 @@ export const CompanionApp: React.FC = () => {
       lastConvIdRef.current = activeId;
       lastTurnCountRef.current = userCount;
       lastNudgedAssistantIdRef.current = null;
+      pendingNewTurnScrollRef.current = false;
+      userTouchedScrollRef.current = false;
+      if (pendingRoutingAlignRef.current) {
+        const alignToAnswer = () => {
+          const box = scrollRef.current;
+          if (!box) return;
+          const aNodes = box.querySelectorAll<HTMLElement>('[data-msg-role="assistant"]');
+          const lastA = aNodes[aNodes.length - 1];
+          if (lastA) {
+            box.scrollTo({ top: Math.max(0, lastA.offsetTop - 140), behavior: 'auto' });
+          }
+          updateCompanionScrollBottom();
+        };
+        window.requestAnimationFrame(alignToAnswer);
+        window.setTimeout(() => {
+          if (pendingRoutingAlignRef.current) {
+            alignToAnswer();
+            pendingRoutingAlignRef.current = false;
+          }
+        }, 180);
+        return;
+      }
       const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
       const lastUserNode = userNodes[userNodes.length - 1];
       if (lastUserNode) {
@@ -331,27 +356,42 @@ export const CompanionApp: React.FC = () => {
     if (userCount > lastTurnCountRef.current) {
       lastTurnCountRef.current = userCount;
       lastNudgedAssistantIdRef.current = null;
-      const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
-      const lastUserNode = userNodes[userNodes.length - 1];
-      if (lastUserNode) {
-        el.scrollTo({ top: Math.max(0, lastUserNode.offsetTop - 12), behavior: 'smooth' });
-      }
+      pendingNewTurnScrollRef.current = true;
+      userTouchedScrollRef.current = false;
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      window.setTimeout(() => {
+        if (pendingNewTurnScrollRef.current && scrollRef.current) {
+          scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+        }
+      }, 90);
     } else if (userCount < lastTurnCountRef.current) {
       lastTurnCountRef.current = userCount;
       lastNudgedAssistantIdRef.current = null;
+      pendingNewTurnScrollRef.current = false;
+      userTouchedScrollRef.current = false;
     }
 
-    // One-time gentle nudge to the START of the AI response when its first tokens arrive
-    if (streamingMsgId && lastNudgedAssistantIdRef.current !== streamingMsgId) {
+    // Glide gently ONLY until the prompt pill sits neatly near the top (`offsetTop - 140`),
+    // then lock so the user reads smoothly from the start of the answer without ever being dragged down!
+    if (
+      streamingMsgId &&
+      lastNudgedAssistantIdRef.current !== streamingMsgId &&
+      !userTouchedScrollRef.current
+    ) {
       const liveMsg = messages.find((m) => m.id === streamingMsgId);
       if (liveMsg && liveMsg.content.trim().length > 0) {
-        lastNudgedAssistantIdRef.current = streamingMsgId;
+        pendingNewTurnScrollRef.current = false;
         const assistantNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="assistant"]');
         const lastAssistantNode = assistantNodes[assistantNodes.length - 1];
         if (lastAssistantNode) {
-          const desiredTop = Math.max(0, lastAssistantNode.offsetTop - 88);
-          if (desiredTop > el.scrollTop + 20) {
-            el.scrollTo({ top: desiredTop, behavior: 'smooth' });
+          const targetTop = Math.max(0, lastAssistantNode.offsetTop - 140);
+          const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+          const nextTop = Math.min(targetTop, maxScrollTop);
+          if (nextTop > el.scrollTop + 4) {
+            el.scrollTo({ top: nextTop, behavior: 'auto' });
+          }
+          if (maxScrollTop >= targetTop - 4) {
+            lastNudgedAssistantIdRef.current = streamingMsgId;
           }
         }
       }
@@ -389,6 +429,16 @@ export const CompanionApp: React.FC = () => {
               fetchConversations().catch(() => {});
               break;
 
+            case 'conversation_changed': {
+              const targetConv = evt.conversation_id;
+              if (targetConv && targetConv !== activeIdRef.current) {
+                pendingRoutingAlignRef.current = true;
+                setActiveId(targetConv);
+              }
+              fetchConversations().catch(() => {});
+              break;
+            }
+
             case 'message_added': {
               const targetConv = evt.conversation_id;
               if (targetConv && targetConv !== activeIdRef.current) {
@@ -403,6 +453,8 @@ export const CompanionApp: React.FC = () => {
 
             case 'stream_start': {
               const targetConv = evt.conversation_id;
+              userTouchedScrollRef.current = false;
+              lastNudgedAssistantIdRef.current = null;
               if (targetConv && targetConv !== activeIdRef.current) {
                 setActiveId(targetConv);
               }
@@ -912,8 +964,14 @@ export const CompanionApp: React.FC = () => {
         <div
           ref={scrollRef}
           onScroll={updateCompanionScrollBottom}
+          onWheel={() => {
+            userTouchedScrollRef.current = true;
+          }}
+          onTouchStart={() => {
+            userTouchedScrollRef.current = true;
+          }}
           {...penHandlers}
-          className={`companion-scroll flex-1 space-y-4 px-4 py-4 md:px-8 ${
+          className={`companion-scroll relative flex-1 space-y-4 px-4 py-4 md:px-8 ${
             penLockNoSelect ? 'pen-no-select' : ''
           }`}
         >
@@ -982,6 +1040,25 @@ export const CompanionApp: React.FC = () => {
                                   <img
                                     src={src}
                                     alt="Captured slide"
+                                    onLoad={() => {
+                                      const box = scrollRef.current;
+                                      if (!box) return;
+                                      if (pendingNewTurnScrollRef.current) {
+                                        box.scrollTo({
+                                          top: box.scrollHeight,
+                                          behavior: 'smooth',
+                                        });
+                                      } else if (pendingRoutingAlignRef.current) {
+                                        const aNodes = box.querySelectorAll<HTMLElement>('[data-msg-role="assistant"]');
+                                        const lastA = aNodes[aNodes.length - 1];
+                                        if (lastA) {
+                                          box.scrollTo({
+                                            top: Math.max(0, lastA.offsetTop - 140),
+                                            behavior: 'auto',
+                                          });
+                                        }
+                                      }
+                                    }}
                                     className="max-h-48 max-w-full object-contain"
                                   />
                                 </div>

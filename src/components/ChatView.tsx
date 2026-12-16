@@ -143,6 +143,9 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   const lastTurnCountRef = useRef(0);
   const lastConvIdRef = useRef<string | null>(null);
   const lastNudgedAssistantIdRef = useRef<string | null>(null);
+  const pendingNewTurnScrollRef = useRef(false);
+  const pendingRoutingAlignRef = useRef(false);
+  const userTouchedScrollRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -213,9 +216,41 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
     const switchedConv = activeConversationId !== lastConvIdRef.current;
 
     if (switchedConv) {
+      const isRoutingReassign =
+        Boolean(activeConversationId) && routingNotice?.conversationId === activeConversationId;
       lastConvIdRef.current = activeConversationId;
       lastTurnCountRef.current = userCount;
       lastNudgedAssistantIdRef.current = null;
+      pendingNewTurnScrollRef.current = false;
+      userTouchedScrollRef.current = false;
+
+      if (isRoutingReassign) {
+        // Post-completion Smart Topic Routing moved this just-answered Q&A into its new topic folder:
+        // preserve the exact answer-reading position (purple prompt near top, answer filling screen)
+        // instead of resetting back up to the screenshot!
+        pendingRoutingAlignRef.current = true;
+        const alignToAnswer = () => {
+          const box = scrollRef.current;
+          if (!box) return;
+          const aNodes = box.querySelectorAll<HTMLElement>('[data-msg-role="assistant"]');
+          const lastA = aNodes[aNodes.length - 1];
+          if (lastA) {
+            const targetTop = Math.max(0, lastA.offsetTop - 140);
+            box.scrollTo({ top: targetTop, behavior: 'auto' });
+          }
+          updateScrollBottomPill();
+        };
+        window.requestAnimationFrame(alignToAnswer);
+        window.setTimeout(() => {
+          if (pendingRoutingAlignRef.current) {
+            alignToAnswer();
+            pendingRoutingAlignRef.current = false;
+          }
+        }, 120);
+        return;
+      }
+
+      pendingRoutingAlignRef.current = false;
       // When opening a chat from History, scroll gently to the start of the latest question/answer
       const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
       const lastUserNode = userNodes[userNodes.length - 1];
@@ -229,35 +264,51 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
     if (userCount > lastTurnCountRef.current) {
       lastTurnCountRef.current = userCount;
       lastNudgedAssistantIdRef.current = null;
-      const userNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="user"]');
-      const lastUserNode = userNodes[userNodes.length - 1];
-      if (lastUserNode) {
-        el.scrollTo({ top: Math.max(0, lastUserNode.offsetTop - 12), behavior: 'smooth' });
-      }
+      pendingNewTurnScrollRef.current = true;
+      userTouchedScrollRef.current = false;
+      // Scroll past the captured screenshot AND prompt pill so both prompt and "Thinking..." are visible right away
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      window.setTimeout(() => {
+        if (pendingNewTurnScrollRef.current && scrollRef.current) {
+          scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+        }
+      }, 90);
     } else if (userCount < lastTurnCountRef.current) {
       lastTurnCountRef.current = userCount;
       lastNudgedAssistantIdRef.current = null;
+      pendingNewTurnScrollRef.current = false;
+      userTouchedScrollRef.current = false;
     }
 
-    // One-time gentle nudge to the START of the AI response the moment its first tokens appear,
-    // so you clearly see the answer beginning even after a tall screenshot — without ever dragging you down later!
-    if (streamingMessageId && lastNudgedAssistantIdRef.current !== streamingMessageId) {
+    // As the AI answer begins growing, glide gently ONLY until the purple prompt sits neatly near the top
+    // (`lastAssistantNode.offsetTop - 140`), giving ~70% of the screen to the start of the answer —
+    // then lock and NEVER drag the viewport down further!
+    if (
+      streamingMessageId &&
+      lastNudgedAssistantIdRef.current !== streamingMessageId &&
+      !userTouchedScrollRef.current
+    ) {
       const liveMsg = messages.find((m) => m.id === streamingMessageId);
       if (liveMsg && liveMsg.content.trim().length > 0) {
-        lastNudgedAssistantIdRef.current = streamingMessageId;
+        pendingNewTurnScrollRef.current = false;
         const assistantNodes = el.querySelectorAll<HTMLElement>('[data-msg-role="assistant"]');
         const lastAssistantNode = assistantNodes[assistantNodes.length - 1];
         if (lastAssistantNode) {
-          const desiredTop = Math.max(0, lastAssistantNode.offsetTop - 88);
-          if (desiredTop > el.scrollTop + 20) {
-            el.scrollTo({ top: desiredTop, behavior: 'smooth' });
+          const targetTop = Math.max(0, lastAssistantNode.offsetTop - 140);
+          const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+          const nextTop = Math.min(targetTop, maxScrollTop);
+          if (nextTop > el.scrollTop + 4) {
+            el.scrollTo({ top: nextTop, behavior: 'auto' });
+          }
+          if (maxScrollTop >= targetTop - 4) {
+            lastNudgedAssistantIdRef.current = streamingMessageId;
           }
         }
       }
     }
 
     updateScrollBottomPill();
-  }, [messages, activeConversationId, streamingMessageId]);
+  }, [messages, activeConversationId, streamingMessageId, routingNotice]);
 
   useEffect(() => {
     if (focusInputTrigger > 0) {
@@ -634,6 +685,12 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
       <div
         ref={scrollRef}
         onScroll={handleScroll}
+        onWheel={() => {
+          userTouchedScrollRef.current = true;
+        }}
+        onTouchStart={() => {
+          userTouchedScrollRef.current = true;
+        }}
         {...penHandlers}
         className={`relative flex-1 space-y-4 overflow-y-auto px-3.5 py-3.5 ${
           penLockNoSelect ? 'pen-no-select' : ''
@@ -715,6 +772,25 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                                 <img
                                   src={src}
                                   alt="Captured slide"
+                                  onLoad={() => {
+                                    const box = scrollRef.current;
+                                    if (!box) return;
+                                    if (pendingNewTurnScrollRef.current) {
+                                      box.scrollTo({
+                                        top: box.scrollHeight,
+                                        behavior: 'smooth',
+                                      });
+                                    } else if (pendingRoutingAlignRef.current) {
+                                      const aNodes = box.querySelectorAll<HTMLElement>('[data-msg-role="assistant"]');
+                                      const lastA = aNodes[aNodes.length - 1];
+                                      if (lastA) {
+                                        box.scrollTo({
+                                          top: Math.max(0, lastA.offsetTop - 140),
+                                          behavior: 'auto',
+                                        });
+                                      }
+                                    }
+                                  }}
                                   className="max-h-40 max-w-[280px] object-contain transition duration-200 group-hover/img:scale-[1.015]"
                                 />
                               </div>
