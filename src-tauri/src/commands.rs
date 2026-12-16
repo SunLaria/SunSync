@@ -328,15 +328,13 @@ pub async fn start_region_capture(
         let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
         let _ = app.run_on_main_thread(move || {
             let res = if let Some(overlay) = app_clone.get_webview_window("overlay") {
-                let r = window_utils::position_overlay_on_virtual_screen(
+                // Deliver the fresh session payload BEFORE showing the overlay window
+                let _ = overlay.emit("capture-session-ready", payload);
+                window_utils::position_overlay_on_virtual_screen(
                     &overlay,
                     bounds,
                     should_freeze,
-                );
-                if r.is_ok() {
-                    let _ = overlay.emit("capture-session-ready", payload);
-                }
-                r
+                )
             } else {
                 Err("Overlay window not initialized".to_string())
             };
@@ -355,11 +353,22 @@ pub async fn start_region_capture(
             .on_shortcut("Escape", move |app_handle, _sc, event| {
                 if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                     let _ = app_handle.global_shortcut().unregister("Escape");
+                    if let Some(ov) = app_handle.get_webview_window("overlay") {
+                        // Let CaptureOverlay paint a blank transparent frame before SW_HIDE
+                        // so the next capture never flashes this old frozen screenshot!
+                        let _ = ov.emit("capture-request-cancel", ());
+                    }
                     let ah = app_handle.clone();
-                    let _ = app_handle.run_on_main_thread(move || {
-                        if let Some(ov) = ah.get_webview_window("overlay") {
-                            window_utils::hide_overlay_cleanly(&ov);
-                        }
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                        let ah_inner = ah.clone();
+                        let _ = ah.run_on_main_thread(move || {
+                            if let Some(ov) = ah_inner.get_webview_window("overlay") {
+                                if ov.is_visible().unwrap_or(false) {
+                                    window_utils::hide_overlay_cleanly(&ov);
+                                }
+                            }
+                        });
                     });
                     if let Some(st) = app_handle.try_state::<AppState>() {
                         if let Ok(mut guard) = st.pending_capture.lock() {

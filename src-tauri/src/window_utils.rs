@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{Emitter, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -111,8 +111,8 @@ mod floating_hud {
         IsIconic, IsWindow, PostMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
         ShowWindow, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, MA_NOACTIVATE,
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-        SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, WM_ACTIVATE, WM_APP, WM_MOUSEACTIVATE,
-        WNDPROC, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        SWP_SHOWWINDOW, SW_HIDE, WM_ACTIVATE, WM_APP, WM_MOUSEACTIVATE, WNDPROC, WS_EX_APPWINDOW,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     };
 
     const WM_POINTERACTIVATE_MSG: u32 = 0x024B;
@@ -212,10 +212,10 @@ mod floating_hud {
 
     /// Reliably lifts a floating HUD window to the very top of the `HWND_TOPMOST` Z-band
     /// (GUARANTEED above fullscreen Chrome/Edge YouTube & Zoom!) WITHOUT activating it or waking the Taskbar.
+    /// Re-orders NOTOPMOST while still hidden, then atomically lifts to TOPMOST + SHOWWINDOW in a single DWM call
+    /// so there is NEVER an intermediate NOTOPMOST flicker frame.
     pub fn lift_to_absolute_top_noactivate(hwnd: HWND) {
         unsafe {
-            // Re-toggle NOTOPMOST -> TOPMOST (both with SWP_NOACTIVATE!) so Windows DWM ALWAYS
-            // places the HUD at the head of the topmost band, even above newly-activated fullscreen video.
             let _ = SetWindowPos(
                 hwnd,
                 HWND_NOTOPMOST,
@@ -225,7 +225,6 @@ mod floating_hud {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             );
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = SetWindowPos(
                 hwnd,
                 HWND_TOPMOST,
@@ -384,6 +383,7 @@ pub fn remember_external_foreground() {
 /// Never forces `SetForegroundWindow` onto a potentially stale window — Windows natively preserves
 /// whatever window or popup is currently active underneath.
 pub fn hide_overlay_cleanly(window: &WebviewWindow) {
+    let _ = window.emit("capture-session-cleared", ());
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HWND;
@@ -402,6 +402,7 @@ pub fn hide_overlay_cleanly(window: &WebviewWindow) {
 /// on the exact window/popup underneath (or hands it to the top Z-order window if SunSync was focused),
 /// preventing stale focus-stealing that would close popups or bury the active window.
 pub fn hide_main_panel_cleanly(window: &WebviewWindow) {
+    let _ = window.emit("panel-hidden", ());
     #[cfg(windows)]
     {
         use std::sync::atomic::Ordering;
@@ -496,8 +497,8 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bo
         use std::sync::atomic::Ordering;
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOW,
+            SetForegroundWindow, SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
         };
 
         if let Ok(raw_hwnd) = window.hwnd() {
@@ -512,7 +513,6 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bo
                 floating_hud::MAIN_NOACTIVATE.store(false, Ordering::Release);
                 floating_hud::apply_hud_exstyle(hwnd, false);
                 unsafe {
-                    let _ = ShowWindow(hwnd, SW_SHOW);
                     let _ = SetWindowPos(
                         hwnd,
                         HWND_NOTOPMOST,
@@ -571,9 +571,8 @@ pub fn position_overlay_on_virtual_screen(
         use std::sync::atomic::Ordering;
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
-            SW_SHOWNOACTIVATE,
+            SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
         };
 
         let raw_hwnd = window
@@ -603,7 +602,6 @@ pub fn position_overlay_on_virtual_screen(
                 target_h as i32,
                 SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
             );
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
     }
 

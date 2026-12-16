@@ -11,7 +11,6 @@ import {
   Settings,
   Smartphone,
   Sparkles,
-  X,
 } from 'lucide-react';
 import { STRINGS } from '@shared/i18n';
 import type { ProviderId } from '@shared/types';
@@ -311,20 +310,11 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
 
         <button
           type="button"
-          onClick={() => tauriApi.minimizeMainPanel().catch(() => {})}
+          onClick={onClosePanel}
           className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-secondary transition hover:bg-black/5 hover:text-ink dark:hover:bg-white/10"
           title={t.minimize}
         >
           <Minus className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onClosePanel}
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-secondary transition hover:bg-rose-500/15 hover:text-rose-400"
-          title={t.close}
-        >
-          <X className="h-3.5 w-3.5" />
         </button>
       </div>
     </header>

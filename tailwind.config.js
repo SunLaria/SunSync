@@ -32,12 +32,12 @@ export default {
       },
       keyframes: {
         slideDownIn: {
-          '0%': { transform: 'translateY(-100%) scale(0.98)', opacity: '0' },
+          '0%': { transform: 'translateY(-10px) scale(0.985)', opacity: '0' },
           '100%': { transform: 'translateY(0) scale(1)', opacity: '1' },
         },
         slideUpOut: {
           '0%': { transform: 'translateY(0) scale(1)', opacity: '1' },
-          '100%': { transform: 'translateY(-100%) scale(0.98)', opacity: '0' },
+          '100%': { transform: 'translateY(-10px) scale(0.985)', opacity: '0' },
         },
         popIn: {
           '0%': { transform: 'scale(0.92)', opacity: '0' },
@@ -45,8 +45,8 @@ export default {
         },
       },
       animation: {
-        'panel-in': 'slideDownIn 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
-        'panel-out': 'slideUpOut 180ms cubic-bezier(0.4, 0, 1, 1) forwards',
+        'panel-in': 'slideDownIn 170ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
+        'panel-out': 'slideUpOut 145ms cubic-bezier(0.4, 0, 1, 1) forwards',
         'pop-in': 'popIn 150ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
       },
     },

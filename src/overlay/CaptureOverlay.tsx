@@ -90,6 +90,25 @@ export const CaptureOverlay: React.FC = () => {
     setOpenPcWhenCompanion(!companionConnected || behavior !== 'companion_only');
   };
 
+  const clearOverlayState = () => {
+    setSession(null);
+    setSelection(null);
+    setMenuVisible(false);
+    setDragging(false);
+    setStartPt(null);
+    setReleaseAnchor(null);
+  };
+
+  // Guarantees WebView2 paints & swaps a 100% transparent frame into Windows DWM BEFORE SW_HIDE,
+  // so the NEXT capture NEVER flashes a cached old frozen screenshot for a split second!
+  const clearAndWaitTransparent = () =>
+    new Promise<void>((resolve) => {
+      clearOverlayState();
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => resolve());
+      });
+    });
+
   useEffect(() => {
     let active = true;
     const unlisteners: Array<() => void> = [];
@@ -110,7 +129,15 @@ export const CaptureOverlay: React.FC = () => {
         if (!active) return;
         setCompanionStatus(st);
       });
-      unlisteners.push(u1, u2);
+      const u3 = await tauriApi.listen('capture-session-cleared', () => {
+        if (!active) return;
+        clearOverlayState();
+      });
+      const u4 = await tauriApi.listen('capture-request-cancel', () => {
+        if (!active) return;
+        void handleCancel();
+      });
+      unlisteners.push(u1, u2, u3, u4);
     };
 
     bind();
@@ -120,10 +147,8 @@ export const CaptureOverlay: React.FC = () => {
     };
   }, []);
 
-  const handleCancel = () => {
-    setSelection(null);
-    setMenuVisible(false);
-    setDragging(false);
+  const handleCancel = async () => {
+    await clearAndWaitTransparent();
     tauriApi.cancelRegionCapture().catch(() => {});
   };
 
@@ -131,7 +156,7 @@ export const CaptureOverlay: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        handleCancel();
+        void handleCancel();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -282,7 +307,7 @@ export const CaptureOverlay: React.FC = () => {
   const handleCopyImage = async () => {
     if (!selection || !containerRef.current) return;
     const normalizedRegion = buildNormalizedRegion(selection);
-    setMenuVisible(false);
+    await clearAndWaitTransparent();
     try {
       await tauriApi.copyRegionToClipboard(normalizedRegion);
     } catch (err) {
@@ -294,7 +319,7 @@ export const CaptureOverlay: React.FC = () => {
   const handleSaveImage = async () => {
     if (!selection || !containerRef.current) return;
     const normalizedRegion = buildNormalizedRegion(selection);
-    setMenuVisible(false);
+    await clearAndWaitTransparent();
     try {
       await tauriApi.saveRegionToFile(normalizedRegion);
     } catch (err) {
@@ -317,7 +342,7 @@ export const CaptureOverlay: React.FC = () => {
         ? true
         : openPcWhenCompanion;
 
-    setMenuVisible(false);
+    await clearAndWaitTransparent();
     try {
       await tauriApi.completeRegionCapture({
         region: normalizedRegion,
@@ -331,6 +356,10 @@ export const CaptureOverlay: React.FC = () => {
       tauriApi.cancelRegionCapture().catch(() => {});
     }
   };
+
+  if (!session) {
+    return <div className="h-screen w-screen bg-transparent" />;
+  }
 
   const t = STRINGS[language];
   const ov = t.overlay;
@@ -438,11 +467,11 @@ export const CaptureOverlay: React.FC = () => {
             <span className="text-[11px] font-semibold text-indigo-300">{ov.menuTitle}</span>
             <button
               type="button"
-              onPointerDown={(e) => triggerMenuPointerDown(e, handleCancel)}
+              onPointerDown={(e) => triggerMenuPointerDown(e, () => void handleCancel())}
               onClick={() => {
                 if (!actionDispatchedRef.current) {
                   actionDispatchedRef.current = true;
-                  handleCancel();
+                  void handleCancel();
                 }
               }}
               className="flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 hover:bg-white/10 hover:text-white"

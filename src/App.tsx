@@ -23,7 +23,7 @@ export const App: React.FC = () => {
     setLightboxImage,
   } = useAppStore();
 
-  const [animState, setAnimState] = useState<'opening' | 'idle' | 'closing'>('opening');
+  const [animState, setAnimState] = useState<'hidden' | 'opening' | 'idle' | 'closing'>('opening');
   const animStateRef = useRef(animState);
   animStateRef.current = animState;
 
@@ -32,6 +32,8 @@ export const App: React.FC = () => {
   const lastActivityRef = useRef<number>(Date.now());
   const panelVisibleRef = useRef<boolean>(true);
   const closeTimerRef = useRef<number | null>(null);
+  const hideRaf1Ref = useRef<number | null>(null);
+  const hideRaf2Ref = useRef<number | null>(null);
 
   const markActivity = useCallback(() => {
     lastActivityRef.current = Date.now();
@@ -42,34 +44,48 @@ export const App: React.FC = () => {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
-    if (animStateRef.current === 'closing') {
-      setAnimState('idle');
+    if (hideRaf1Ref.current !== null) {
+      window.cancelAnimationFrame(hideRaf1Ref.current);
+      hideRaf1Ref.current = null;
+    }
+    if (hideRaf2Ref.current !== null) {
+      window.cancelAnimationFrame(hideRaf2Ref.current);
+      hideRaf2Ref.current = null;
     }
   }, []);
 
-  // Clear the CSS slide-in animation transform once open finishes so native Win32 resizing is silky smooth
+  // Clear the CSS animation transform once open finishes so native Win32 resizing is silky smooth
   useEffect(() => {
     if (animState !== 'opening') return;
-    const t = window.setTimeout(() => setAnimState('idle'), 240);
+    const t = window.setTimeout(() => setAnimState('idle'), 190);
     return () => window.clearTimeout(t);
   }, [animState]);
 
-  // Stable callback (uses refs instead of state dep) so global Tauri listeners are NEVER torn down mid-event!
-  // Cancels cleanly if panel opens/captures before the 185ms hide animation completes.
+  // Zero-flicker close:
+  // 1. Animate smoothly to opacity 0 (145ms).
+  // 2. Lock into `'hidden'` (opacity-0) — NEVER reset back to `'idle'` before hiding!
+  // 3. Wait two rAFs so WebView2 paints & swaps the transparent frame to DWM before Win32 SW_HIDE,
+  //    guaranteeing the next open NEVER flashes a stale opaque frame before animating in!
   const triggerAnimatedClose = useCallback(() => {
     if (!panelVisibleRef.current || animStateRef.current === 'closing') return;
     setAnimState('closing');
-    if (closeTimerRef.current !== null) {
-      window.clearTimeout(closeTimerRef.current);
-    }
+    cancelPendingClose();
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       panelVisibleRef.current = false;
       lastActivityRef.current = Date.now();
-      tauriApi.hideMainPanel().catch(() => {});
-      setAnimState('idle');
-    }, 185);
-  }, []);
+      setAnimState('hidden');
+      hideRaf1Ref.current = window.requestAnimationFrame(() => {
+        hideRaf1Ref.current = null;
+        hideRaf2Ref.current = window.requestAnimationFrame(() => {
+          hideRaf2Ref.current = null;
+          if (!panelVisibleRef.current) {
+            tauriApi.hideMainPanel().catch(() => {});
+          }
+        });
+      });
+    }, 150);
+  }, [cancelPendingClose]);
 
   useEffect(() => {
     init();
@@ -85,9 +101,21 @@ export const App: React.FC = () => {
       const u1 = await tauriApi.listen('panel-animate-open', () => {
         if (!active) return;
         cancelPendingClose();
+        const wasHidden =
+          !panelVisibleRef.current ||
+          animStateRef.current === 'hidden' ||
+          animStateRef.current === 'closing';
         panelVisibleRef.current = true;
-        setAnimState('opening');
+        if (wasHidden) {
+          setAnimState('opening');
+        }
         markActivity();
+      });
+      const u1b = await tauriApi.listen('panel-hidden', () => {
+        if (!active) return;
+        cancelPendingClose();
+        panelVisibleRef.current = false;
+        setAnimState('hidden');
       });
       const u2 = await tauriApi.listen('panel-request-close', () => {
         if (!active) return;
@@ -97,12 +125,14 @@ export const App: React.FC = () => {
         if (!active) return;
         cancelPendingClose();
         panelVisibleRef.current = false;
+        setAnimState('hidden');
         tauriApi.startRegionCapture().catch(console.error);
       });
       const u4 = await tauriApi.listen('tray-capture-full', () => {
         if (!active) return;
         cancelPendingClose();
         panelVisibleRef.current = false;
+        setAnimState('hidden');
         const openPc = useAppStore.getState().shouldOpenPcPanelNow();
         tauriApi.captureFullVirtualScreen(openPc).catch(console.error);
       });
@@ -157,7 +187,7 @@ export const App: React.FC = () => {
         useAppStore.getState().stopStreaming();
       });
 
-      unlisteners.push(u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11);
+      unlisteners.push(u1, u1b, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11);
     };
 
     setup();
@@ -244,11 +274,13 @@ export const App: React.FC = () => {
     };
 
   const animClass =
-    animState === 'closing'
-      ? 'animate-panel-out'
-      : animState === 'opening'
-        ? 'animate-panel-in'
-        : '';
+    animState === 'hidden'
+      ? 'opacity-0 -translate-y-2.5 scale-[0.985] pointer-events-none'
+      : animState === 'closing'
+        ? 'animate-panel-out pointer-events-none will-change-transform'
+        : animState === 'opening'
+          ? 'animate-panel-in will-change-transform'
+          : '';
 
   const dir = getDirection(settings.language);
   const t = STRINGS[settings.language];
