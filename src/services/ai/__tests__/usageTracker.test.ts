@@ -3,9 +3,11 @@ import {
   classifyFailureCategory,
   estimateCostUsd,
   estimateTokens,
+  evaluateBudgetStatus,
   summarizeUsage,
   type UsageEntry,
 } from '../usageTracker';
+import { localizeModelBadge, modelSupportsThinking } from '../types';
 
 describe('AI local usage tracker & failure classifier', () => {
   it('estimates token counts for Hebrew and English text without over- or under-counting zero', () => {
@@ -82,5 +84,66 @@ describe('AI local usage tracker & failure classifier', () => {
     expect(summary.totalEstimatedOutputTokens).toBe(750);
     expect(summary.todayEstimatedCostUsd).toBeCloseTo(0.0012, 4);
     expect(summary.monthEstimatedCostUsd).toBeCloseTo(0.0018, 4);
+  });
+
+  it('evaluates local monthly budget cap warning and hard-stop states accurately', () => {
+    const now = new Date(2026, 11, 15, 14, 0, 0).getTime();
+    const summary = summarizeUsage(
+      [
+        {
+          timestamp: now,
+          providerId: 'gemini_apikey',
+          model: 'gemini-4-carbon',
+          latencyMs: 900,
+          measured: true,
+          inputTokens: 100_000,
+          outputTokens: 50_000,
+          estimatedCostUsd: 8.5,
+          failureCategory: 'none',
+        },
+      ],
+      now
+    );
+
+    const warn = evaluateBudgetStatus(summary, {
+      budgetCapEnabled: true,
+      monthlyBudgetUsd: 10,
+      budgetWarnPercent: 80,
+      budgetHardStop: true,
+    });
+    expect(warn.isWarning).toBe(true);
+    expect(warn.isExceeded).toBe(false);
+    expect(warn.shouldBlock).toBe(false);
+    expect(warn.remainingUsd).toBeCloseTo(1.5, 3);
+
+    const exceeded = evaluateBudgetStatus(summary, {
+      budgetCapEnabled: true,
+      monthlyBudgetUsd: 5,
+      budgetWarnPercent: 80,
+      budgetHardStop: true,
+    });
+    expect(exceeded.isExceeded).toBe(true);
+    expect(exceeded.shouldBlock).toBe(true);
+    expect(exceeded.remainingUsd).toBe(0);
+  });
+
+  it('localizes model badges from Hebrew to English cleanly', () => {
+    expect(localizeModelBadge('#1 הכי חזק', 'en')).toBe('#1 Flagship');
+    expect(localizeModelBadge('#2 חכם', 'en')).toBe('#2 Smart');
+    expect(localizeModelBadge('#3 מהיר', 'en')).toBe('#3 Fast');
+    expect(localizeModelBadge('#6 קל', 'en')).toBe('#6 Light');
+    expect(localizeModelBadge('חינם', 'en')).toBe('Free');
+    expect(localizeModelBadge('#6 קל', 'he')).toBe('#6 קל');
+  });
+
+  it('detects thinking-capable models across providers', () => {
+    expect(modelSupportsThinking('gemini_apikey', 'gemini-4-carbon')).toBe(true);
+    expect(modelSupportsThinking('gemini_apikey', 'gemini-2.5-pro')).toBe(true);
+    expect(modelSupportsThinking('gemini_apikey', 'gemini-2.0-flash')).toBe(false);
+    expect(modelSupportsThinking('openai', 'o3-mini')).toBe(true);
+    expect(modelSupportsThinking('openai', 'gpt-4o')).toBe(false);
+    expect(modelSupportsThinking('anthropic', 'claude-3-7-sonnet-latest')).toBe(true);
+    expect(modelSupportsThinking('deepseek', 'deepseek-reasoner')).toBe(true);
+    expect(modelSupportsThinking('ollama', 'gemma3:12b')).toBe(false);
   });
 });

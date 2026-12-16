@@ -1,4 +1,4 @@
-import type { AttachmentRecord, ProviderId } from '@shared/types';
+import type { AppLanguage, AttachmentRecord, ProviderId, ThinkingLevel } from '@shared/types';
 
 export interface AIMessageInput {
   role: 'user' | 'assistant' | 'system';
@@ -12,15 +12,24 @@ export interface AIStreamRequest {
   messages: AIMessageInput[];
   temperature?: number;
   maxTokens?: number;
+  thinkingLevel?: ThinkingLevel;
   timeoutMs?: number;
   signal?: AbortSignal;
   onToken: (delta: string) => void;
   onModelFallback?: (fromModel: string, toModel: string) => void;
 }
 
+export interface AIUsageMetadata {
+  inputTokens: number;
+  outputTokens: number;
+  thoughtsTokens?: number;
+  measured: boolean;
+}
+
 export interface AICompletionResult {
   text: string;
   modelUsed: string;
+  usage?: AIUsageMetadata;
 }
 
 export interface ModelOption {
@@ -216,4 +225,66 @@ export function isRetryableModelFailure(status: number, body: string): boolean {
     lower.includes('permission') ||
     lower.includes('billing')
   );
+}
+
+/**
+ * Returns true if the given provider + model supports configurable thinking/reasoning effort.
+ */
+export function modelSupportsThinking(providerId: ProviderId, modelId: string): boolean {
+  const m = modelId.toLowerCase();
+  if (providerId === 'gemini_apikey' || providerId === 'gemini_oauth') {
+    if (m.includes('gemini-1.') || m.includes('gemini-2.0')) return false;
+    return /gemini-(2\.5|3|4|5)/.test(m);
+  }
+  if (providerId === 'openai') {
+    return /^(o1|o3|o4|gpt-5)\b/.test(m);
+  }
+  if (providerId === 'anthropic') {
+    return /claude-(3[.-]7|4|sonnet-4|opus-4|haiku-4)/.test(m);
+  }
+  if (providerId === 'deepseek') {
+    return m.includes('reasoner') || m.includes('r1') || m.includes('r2');
+  }
+  if (providerId === 'openrouter') {
+    return (
+      /gemini-(2\.5|3|4|5)/.test(m) ||
+      /\/(o1|o3|o4|gpt-5)\b/.test(m) ||
+      /claude-(3[.-]7|4|sonnet-4|opus-4)/.test(m) ||
+      m.includes('deepseek-r1') ||
+      m.includes('reasoner')
+    );
+  }
+  return false;
+}
+
+const HE_TO_EN_BADGE_MAP: Array<[string, string]> = [
+  ['הכי חזק', 'Flagship'],
+  ['חכם ומהיר', 'Smart & Fast'],
+  ['קל ומהיר', 'Light & Fast'],
+  ['מהיר וחסכוני', 'Fast & Light'],
+  ['חכם', 'Smart'],
+  ['מהיר', 'Fast'],
+  ['מאוזן', 'Balanced'],
+  ['יעיל', 'Efficient'],
+  ['מתקדם', 'Advanced'],
+  ['חשיבה', 'Reasoning'],
+  ['ראייה', 'Vision'],
+  ['חינם', 'Free'],
+  ['קל', 'Light'],
+];
+
+/**
+ * Translates model priority/tier badges cleanly between Hebrew and English,
+ * including badges previously cached in SQLite.
+ */
+export function localizeModelBadge(badge: string | undefined, lang: AppLanguage): string | undefined {
+  if (!badge) return undefined;
+  if (lang === 'he') return badge;
+  let result = badge;
+  for (const [he, en] of HE_TO_EN_BADGE_MAP) {
+    if (result.includes(he)) {
+      result = result.replace(he, en);
+    }
+  }
+  return result;
 }

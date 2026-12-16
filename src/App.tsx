@@ -110,6 +110,10 @@ export const App: React.FC = () => {
           setAnimState('opening');
         }
         markActivity();
+        const st = useAppStore.getState();
+        if (st.settings.onboardingCompleted && !st.settingsOpen && !st.historyOpen) {
+          st.requestInputFocus();
+        }
       });
       const u1b = await tauriApi.listen('panel-hidden', () => {
         if (!active) return;

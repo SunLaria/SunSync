@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Brain,
   Camera,
   Check,
   CheckCircle2,
@@ -33,13 +34,15 @@ import type {
   PenHardwareInfo,
   ProviderId,
   QuickActionItem,
+  ThinkingLevel,
 } from '@shared/types';
 import { CompanionSecurityCard } from '@/features/settings/CompanionSecurityCard';
 import { DiagnosticsAndUsageCard } from '@/features/settings/DiagnosticsAndUsageCard';
+import { TokenBudgetCard } from '@/features/settings/TokenBudgetCard';
 import { tauriApi } from '@/lib/tauri';
 import { getEffectiveModels } from '@/services/ai/modelDiscovery';
 import { findBestWorkingModel } from '@/services/ai/registry';
-import { PROVIDER_CATALOG } from '@/services/ai/types';
+import { modelSupportsThinking, PROVIDER_CATALOG } from '@/services/ai/types';
 import { useAppStore } from '@/store/useAppStore';
 
 type TabId = 'providers' | 'companion' | 'capture' | 'pen' | 'general';
@@ -896,6 +899,73 @@ export const SettingsModal: React.FC = () => {
                     <RefreshCw className={`h-3.5 w-3.5 ${modelsSyncing ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
+
+                {/* Thinking / Reasoning Effort Selector (shown for thinking-capable models) */}
+                {modelSupportsThinking(selectedProvider, displayedModelId) && (
+                  <div className="space-y-1.5 border-t border-black/10 pt-2.5 dark:border-white/10">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 font-medium text-ink">
+                        <Brain className="h-3.5 w-3.5 text-violet-400" />
+                        <span>{isHe ? 'רמת חשיבה (Thinking Effort)' : 'Thinking Effort'}</span>
+                      </div>
+                      <span className="text-[10px] text-ink-muted">
+                        {isHe ? 'ניתן לשינוי מהיר גם בצ׳אט' : 'Also quick-toggleable in chat'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {(
+                        [
+                          { id: 'auto', he: 'אוטו', en: 'Auto' },
+                          { id: 'low', he: 'נמוך', en: 'Low' },
+                          { id: 'medium', he: 'בינוני', en: 'Med' },
+                          { id: 'high', he: 'גבוה', en: 'High' },
+                          { id: 'xhigh', he: 'מקס׳', en: 'X-High' },
+                        ] as Array<{ id: ThinkingLevel; he: string; en: string }>
+                      ).map((opt) => {
+                        const active = settings.thinkingLevel === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => updateSettings({ thinkingLevel: opt.id })}
+                            className={`rounded-lg border py-1.5 text-center text-[10.5px] font-medium transition ${
+                              active
+                                ? 'border-violet-400 bg-violet-500/20 text-violet-300 ring-1 ring-violet-400/40'
+                                : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 hover:text-ink dark:border-white/10'
+                            }`}
+                          >
+                            {isHe ? opt.he : opt.en}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Opt-in SVG / Mermaid Diagram Prompt Injection (off by default to save tokens) */}
+                <div className="flex items-center justify-between gap-2.5 border-t border-black/10 pt-2.5 dark:border-white/10">
+                  <div className="min-w-0">
+                    <div className="font-medium text-ink">
+                      {isHe
+                        ? 'הזרקת הנחיית גרפים ותרשימים (SVG / Mermaid)'
+                        : 'Inject diagram & graph prompt (SVG / Mermaid)'}
+                    </div>
+                    <div className="text-[10.5px] leading-snug text-ink-muted">
+                      {isHe
+                        ? 'מעדכן את המודל שניתן להחזיר גרפים ותרשימים וקטוריים (צורך מעט יותר טוקנים; כבוי כברירת מחדל).'
+                        : 'Tells the model it can output vector graphs & diagrams (uses extra tokens; off by default).'}
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={Boolean(settings.diagramPromptEnabled)}
+                    onChange={(v) => updateSettings({ diagramPromptEnabled: v })}
+                    ariaLabel={
+                      isHe
+                        ? 'הזרקת הנחיית גרפים ותרשימים'
+                        : 'Inject diagram and graph prompt'
+                    }
+                  />
+                </div>
               </div>
             ) : (
               <div className="rounded-xl border border-amber-400/25 bg-amber-500/[0.07] px-3 py-2 text-[11px] text-amber-200/90">
@@ -1208,6 +1278,8 @@ export const SettingsModal: React.FC = () => {
                 </div>
               )}
             </div>
+
+            <TokenBudgetCard selectedProvider={selectedProvider} isHe={isHe} />
           </>
           );
         })()}

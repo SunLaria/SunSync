@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Brain,
   Camera,
   Check,
   Copy,
@@ -20,8 +21,10 @@ import {
 import { STRINGS } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
 import { usePenScroll } from '@shared/usePenScroll';
+import type { ThinkingLevel } from '@shared/types';
 import { tauriApi } from '@/lib/tauri';
 import { getEffectiveModels } from '@/services/ai/modelDiscovery';
+import { modelSupportsThinking } from '@/services/ai/types';
 import { useAppStore } from '@/store/useAppStore';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -136,6 +139,19 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   const [zoomToast, setZoomToast] = useState<number | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [thinkingMenuOpen, setThinkingMenuOpen] = useState(false);
+  const thinkingMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!thinkingMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (thinkingMenuRef.current && !thinkingMenuRef.current.contains(e.target as Node)) {
+        setThinkingMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [thinkingMenuOpen]);
 
   const zoomTimerRef = useRef<number | null>(null);
   const dragDepthRef = useRef(0);
@@ -311,15 +327,35 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   }, [messages, activeConversationId, streamingMessageId, routingNotice]);
 
   useEffect(() => {
-    if (focusInputTrigger > 0) {
-      setTimeout(() => textareaRef.current?.focus(), 60);
+    const focusComposer = () => {
+      if (!document.hasFocus()) {
+        tauriApi.activateMainPanelForInput().catch(() => {});
+      }
+      textareaRef.current?.focus();
+    };
+    if (focusInputTrigger === 0) {
+      // Initial mount: focus composer right away so user can type immediately
+      const t0 = window.setTimeout(focusComposer, 80);
+      return () => window.clearTimeout(t0);
     }
+    const raf = window.requestAnimationFrame(focusComposer);
+    const t1 = window.setTimeout(focusComposer, 70);
+    const t2 = window.setTimeout(focusComposer, 170);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
   }, [focusInputTrigger]);
 
-  // Auto-grow composer textarea smoothly up to 5 lines
+  // Auto-grow composer textarea smoothly up to 5 lines; keep strictly 1 line (32px) when empty
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
+    if (!input) {
+      ta.style.height = '32px';
+      return;
+    }
     ta.style.height = 'auto';
     ta.style.height = `${Math.min(132, Math.max(32, ta.scrollHeight))}px`;
   }, [input]);
@@ -587,10 +623,82 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
           )}
         </div>
 
-        <div
-          dir="ltr"
-          className="flex shrink-0 items-center gap-0.5 rounded-full border border-black/10 bg-surface-elevated px-1 py-0.5 dark:border-white/10"
-        >
+        <div className="flex shrink-0 items-center gap-1.5">
+          {modelSupportsThinking(settings.activeProvider, settings.activeModel) && (
+            <div ref={thinkingMenuRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setThinkingMenuOpen((v) => !v)}
+                className={`inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[10.5px] font-medium transition ${
+                  settings.thinkingLevel !== 'auto'
+                    ? 'border-violet-400/45 bg-violet-500/15 text-violet-400 hover:bg-violet-500/25'
+                    : 'border-black/10 bg-surface-elevated text-ink-secondary hover:border-accent/50 hover:text-ink dark:border-white/10'
+                }`}
+                title={isHe ? 'רמת חשיבה של המודל' : 'Model thinking effort'}
+              >
+                <Brain className="h-3 w-3 shrink-0" />
+                <span>
+                  {settings.thinkingLevel === 'auto'
+                    ? isHe ? 'אוטו' : 'Auto'
+                    : settings.thinkingLevel === 'low'
+                      ? isHe ? 'נמוך' : 'Low'
+                      : settings.thinkingLevel === 'medium'
+                        ? isHe ? 'בינוני' : 'Med'
+                        : settings.thinkingLevel === 'high'
+                          ? isHe ? 'גבוה' : 'High'
+                          : isHe ? 'מקסימלי' : 'X-High'}
+                </span>
+              </button>
+
+              {thinkingMenuOpen && (
+                <div
+                  className={`absolute end-0 top-7 z-40 w-36 overflow-hidden rounded-xl border border-black/15 p-1 shadow-xl dark:border-white/15 animate-pop-in ${
+                    settings.uiStyle === 'classic'
+                      ? 'bg-[#f8fafc] dark:bg-[#161923]'
+                      : 'bg-[#f8fafc]/95 backdrop-blur-xl dark:bg-[#121624]/95'
+                  }`}
+                >
+                  <div className="px-2 py-1 text-[10px] font-semibold text-ink-muted">
+                    {isHe ? 'רמת חשיבה' : 'Thinking Effort'}
+                  </div>
+                  {(
+                    [
+                      { id: 'auto', he: 'אוטומטי', en: 'Auto' },
+                      { id: 'low', he: 'נמוך (Low)', en: 'Low' },
+                      { id: 'medium', he: 'בינוני (Medium)', en: 'Medium' },
+                      { id: 'high', he: 'גבוה (High)', en: 'High' },
+                      { id: 'xhigh', he: 'גבוה מאוד', en: 'Extra-High' },
+                    ] as Array<{ id: ThinkingLevel; he: string; en: string }>
+                  ).map((opt) => {
+                    const active = settings.thinkingLevel === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          updateSettings({ thinkingLevel: opt.id });
+                          setThinkingMenuOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-lg px-2 py-1 text-start text-[11px] transition ${
+                          active
+                            ? 'bg-accent font-medium text-white'
+                            : 'text-ink hover:bg-black/5 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        <span>{isHe ? opt.he : opt.en}</span>
+                        {active && <Check className="h-3 w-3 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div
+            dir="ltr"
+            className="flex shrink-0 items-center gap-0.5 rounded-full border border-black/10 bg-surface-elevated px-1 py-0.5 dark:border-white/10"
+          >
           <button
             type="button"
             disabled={settings.chatFontSize <= 11}
@@ -621,6 +729,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
           >
             +
           </button>
+        </div>
         </div>
       </div>
 
@@ -1177,7 +1286,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
               onInputFocusChange(false);
             }}
             placeholder={t.chat.inputPlaceholder}
-            className="max-h-32 min-h-[32px] flex-1 resize-none bg-transparent px-1 py-[5px] text-[13px] leading-[22px] text-ink placeholder:text-ink-muted focus:outline-none"
+            className="max-h-32 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent px-1 py-[5px] text-[13px] leading-[22px] text-ink placeholder:truncate placeholder:text-ink-muted focus:outline-none"
           />
 
           {isStreaming ? (

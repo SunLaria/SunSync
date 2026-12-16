@@ -86,21 +86,33 @@ export class OpenAICompatibleProvider implements AIProvider {
   }
 
   async streamChat(req: AIStreamRequest): Promise<AICompletionResult> {
-    const isReasoningModel = /^(o1|o3|o4)\b/.test(req.model);
+    const isReasoningModel = /^(o1|o3|o4|gpt-5)\b/i.test(req.model);
     const body: Record<string, unknown> = {
       model: req.model,
       stream: true,
       messages: toOpenAIMessages(req.systemPrompt, req.messages),
     };
+    if (this.id === 'openai' || this.id === 'openrouter' || this.id === 'deepseek') {
+      body.stream_options = { include_usage: true };
+    }
     if (!isReasoningModel) {
       body.temperature = req.temperature ?? 0.4;
       body.max_tokens = req.maxTokens ?? 4096;
     } else {
-      body.max_completion_tokens = req.maxTokens ?? 4096;
+      body.max_completion_tokens = req.maxTokens ?? 8192;
+      if (req.thinkingLevel && req.thinkingLevel !== 'auto') {
+        body.reasoning_effort = req.thinkingLevel === 'xhigh' ? 'high' : req.thinkingLevel;
+      }
+    }
+    if (this.id === 'openrouter' && req.thinkingLevel && req.thinkingLevel !== 'auto') {
+      body.reasoning = {
+        effort: req.thinkingLevel === 'xhigh' ? 'high' : req.thinkingLevel,
+      };
     }
 
     let fullText = '';
     let sseBuffer = '';
+    let measuredUsage: AICompletionResult['usage'] | undefined;
 
     await transportStream(
       {
@@ -127,6 +139,14 @@ export class OpenAICompatibleProvider implements AIProvider {
               fullText += delta;
               req.onToken(delta);
             }
+            if (parsed?.usage && (typeof parsed.usage.prompt_tokens === 'number' || typeof parsed.usage.completion_tokens === 'number')) {
+              measuredUsage = {
+                inputTokens: Number(parsed.usage.prompt_tokens ?? 0),
+                outputTokens: Number(parsed.usage.completion_tokens ?? 0),
+                thoughtsTokens: Number(parsed.usage.completion_tokens_details?.reasoning_tokens ?? 0),
+                measured: true,
+              };
+            }
           } catch {
             // Incomplete JSON chunk
           }
@@ -134,7 +154,7 @@ export class OpenAICompatibleProvider implements AIProvider {
       }
     );
 
-    return { text: fullText, modelUsed: req.model };
+    return { text: fullText, modelUsed: req.model, usage: measuredUsage };
   }
 
   async completeJSON(
@@ -199,12 +219,12 @@ export class OpenAICompatibleProvider implements AIProvider {
           signal,
         });
         if (probe.status >= 200 && probe.status < 300) {
-          return { ok: true, status: probe.status, message: `שרת מקומי (${this.id}) זמין ופעיל!` };
+          return { ok: true, status: probe.status, message: `Local server (${this.id}) is ready!` };
         }
         return {
           ok: false,
           status: probe.status,
-          message: `השרת המקומי לא הגיב (HTTP ${probe.status})`,
+          message: `Local server did not respond (HTTP ${probe.status})`,
         };
       }
 
@@ -228,13 +248,13 @@ export class OpenAICompatibleProvider implements AIProvider {
         signal,
       });
       if (res.status >= 200 && res.status < 300) {
-        return { ok: true, status: res.status, message: `חיבור תקין ל-${model}` };
+        return { ok: true, status: res.status, message: `Connected to ${model}` };
       }
       return {
         ok: false,
         status: res.status,
         isAuthError: isAuthFailure(res.status, res.body),
-        message: `שגיאה ${res.status}: ${res.body.slice(0, 180)}`,
+        message: `HTTP ${res.status}: ${res.body.slice(0, 180)}`,
       };
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') throw e;

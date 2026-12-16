@@ -59,17 +59,36 @@ export class AnthropicProvider implements AIProvider {
   }
 
   async streamChat(req: AIStreamRequest): Promise<AICompletionResult> {
-    const body = {
+    const supportsThinking = /claude-(3[.-]7|4|sonnet-4|opus-4|haiku-4)/i.test(req.model);
+    const useThinking = supportsThinking && req.thinkingLevel && req.thinkingLevel !== 'auto';
+    const budgetMap: Record<string, number> = {
+      low: 1024,
+      medium: 4096,
+      high: 10240,
+      xhigh: 20480,
+    };
+    const thinkingBudget = useThinking ? (budgetMap[req.thinkingLevel!] ?? 4096) : 0;
+
+    const body: Record<string, unknown> = {
       model: req.model,
-      max_tokens: req.maxTokens ?? 4096,
-      temperature: req.temperature ?? 0.4,
+      max_tokens: useThinking
+        ? Math.max(req.maxTokens ?? 4096, thinkingBudget + 4096)
+        : (req.maxTokens ?? 4096),
       system: req.systemPrompt || undefined,
       stream: true,
       messages: toAnthropicMessages(req.messages),
     };
+    if (useThinking) {
+      body.thinking = { type: 'enabled', budget_tokens: thinkingBudget };
+    } else {
+      body.temperature = req.temperature ?? 0.4;
+    }
 
     let fullText = '';
     let sseBuffer = '';
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let hasMeasuredUsage = false;
 
     await transportStream(
       {
@@ -91,7 +110,13 @@ export class AnthropicProvider implements AIProvider {
           if (!payload) continue;
           try {
             const parsed = JSON.parse(payload);
-            if (parsed.type === 'content_block_delta' && parsed.delta?.type === 'text_delta') {
+            if (parsed.type === 'message_start' && parsed.message?.usage) {
+              inputTokens = Number(parsed.message.usage.input_tokens ?? 0);
+              hasMeasuredUsage = true;
+            } else if (parsed.type === 'message_delta' && parsed.usage) {
+              outputTokens = Number(parsed.usage.output_tokens ?? outputTokens);
+              hasMeasuredUsage = true;
+            } else if (parsed.type === 'content_block_delta' && parsed.delta?.type === 'text_delta') {
               const token: string = parsed.delta.text ?? '';
               if (token) {
                 fullText += token;
@@ -105,7 +130,13 @@ export class AnthropicProvider implements AIProvider {
       }
     );
 
-    return { text: fullText, modelUsed: req.model };
+    return {
+      text: fullText,
+      modelUsed: req.model,
+      usage: hasMeasuredUsage
+        ? { inputTokens, outputTokens, measured: true }
+        : undefined,
+    };
   }
 
   async completeJSON(
@@ -166,13 +197,13 @@ export class AnthropicProvider implements AIProvider {
         signal,
       });
       if (res.status >= 200 && res.status < 300) {
-        return { ok: true, status: res.status, message: `מחובר בהצלחה ל-${model}` };
+        return { ok: true, status: res.status, message: `Connected to ${model}` };
       }
       return {
         ok: false,
         status: res.status,
         isAuthError: isAuthFailure(res.status, res.body),
-        message: `שגיאה ${res.status}: ${res.body.slice(0, 180)}`,
+        message: `HTTP ${res.status}: ${res.body.slice(0, 180)}`,
       };
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') throw e;

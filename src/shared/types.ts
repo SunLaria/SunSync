@@ -13,6 +13,7 @@ export type PanelDockPosition = 'left' | 'center' | 'right';
 export type AppLanguage = 'he' | 'en';
 export type ChatFontFamily = 'system' | 'segoe' | 'heebo' | 'arial' | 'mono';
 export type UiStyle = 'glass' | 'classic';
+export type ThinkingLevel = 'auto' | 'low' | 'medium' | 'high' | 'xhigh';
 
 export interface QuickActionItem {
   id: string;
@@ -178,6 +179,12 @@ export interface AppSettings {
   panelDock: PanelDockPosition;
   activeProvider: ProviderId;
   activeModel: string;
+  thinkingLevel: ThinkingLevel;
+  diagramPromptEnabled: boolean;
+  budgetCapEnabled: boolean;
+  monthlyBudgetUsd: number;
+  budgetWarnPercent: number;
+  budgetHardStop: boolean;
   googleOAuthClientId: string;
   ollamaBaseUrl: string;
   lmStudioBaseUrl: string;
@@ -288,6 +295,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   panelDock: 'left',
   activeProvider: 'gemini_apikey',
   activeModel: 'gemini-4-carbon',
+  thinkingLevel: 'auto',
+  diagramPromptEnabled: false,
+  budgetCapEnabled: false,
+  monthlyBudgetUsd: 10,
+  budgetWarnPercent: 80,
+  budgetHardStop: true,
   googleOAuthClientId: '',
   ollamaBaseUrl: 'http://127.0.0.1:11434',
   lmStudioBaseUrl: 'http://127.0.0.1:1234',

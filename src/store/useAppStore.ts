@@ -51,7 +51,11 @@ import {
   classifyFailureCategory,
   estimateCostUsd,
   estimateTokens,
+  evaluateBudgetStatus,
+  isFreeOrLocalModel,
+  loadUsageEntries,
   recordUsageEntry,
+  summarizeUsage,
 } from '@/services/ai/usageTracker';
 import type { ModelOption } from '@/services/ai/types';
 
@@ -117,6 +121,7 @@ interface AppStoreState {
   openSettings: (tab?: 'providers' | 'companion' | 'capture' | 'general') => void;
   closeSettings: () => void;
   setLightboxImage: (src: string | null) => void;
+  requestInputFocus: () => void;
 
   // Conversations
   refreshConversations: () => Promise<void>;
@@ -150,6 +155,15 @@ interface AppStoreState {
 const SETTINGS_KEY = 'app_settings_v1';
 const CACHED_MODELS_KEY = 'cached_models_v3';
 const MODEL_ACCESS_KEY = 'model_access_v1';
+
+const DIAGRAM_CAPABILITY_SUFFIX =
+  '\n\n[UI VISUALIZATION CAPABILITY] This app natively renders ```svg and ```mermaid code blocks as crisp interactive vector graphics. NEVER draw ASCII art (no | / \\ --- text drawings). Whenever the user asks for a graph of a function/equation, coordinate plot, geometry, circuit, or illustration — output a clean, well-labeled ```svg block (with viewBox, axes, labels, and clear colors legible on dark backgrounds). Whenever the user asks for a flowchart, tree, algorithm diagram, sequence, class, or state diagram — output a valid ```mermaid block.';
+
+function buildEffectiveSystemPrompt(basePrompt: string, diagramPromptEnabled: boolean): string {
+  const trimmed = (basePrompt || '').trim();
+  if (!diagramPromptEnabled || trimmed.includes('[UI VISUALIZATION CAPABILITY]')) return trimmed;
+  return `${trimmed}${DIAGRAM_CAPABILITY_SUFFIX}`;
+}
 
 interface StoredModelAccess {
   verified: Partial<Record<ProviderId, string[]>>;
@@ -515,6 +529,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   openSettings: (tab = 'providers') => set({ settingsOpen: true, settingsInitialTab: tab }),
   closeSettings: () => set({ settingsOpen: false }),
   setLightboxImage: (src) => set({ lightboxImage: src }),
+  requestInputFocus: () => set((s) => ({ focusInputTrigger: s.focusInputTrigger + 1 })),
 
   refreshConversations: async () => {
     const conversations = await tauriApi.dbListConversations(100);
@@ -656,6 +671,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return;
     }
 
+    if (evt.openPcPanel) {
+      set((s) => ({ focusInputTrigger: s.focusInputTrigger + 1 }));
+    }
+
     await get().sendMessage(evt.prompt, {
       attachments: [att],
       useSmartRouting: get().settings.smartTopicRouting,
@@ -667,16 +686,46 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const attachments = opts?.attachments ?? get().pendingAttachments;
     if (!trimmed && attachments.length === 0) return;
 
-    // If floating over a fullscreen video after typing a follow-up, smoothly return
-    // focus to the fullscreen app so the Taskbar hides back down while the AI streams
-    tauriApi.returnToFullscreenHud().catch(() => {});
-
     // Cancel any previous in-flight stream
     get().stopStreaming();
 
     const { settings } = get();
     const provider = createAIProvider(settings.activeProvider, settings);
     const model = settings.activeModel;
+
+    // Enforce local monthly spending cap (Hard Stop) before calling paid cloud APIs
+    if (
+      settings.budgetCapEnabled &&
+      settings.budgetHardStop &&
+      settings.monthlyBudgetUsd > 0 &&
+      !isFreeOrLocalModel(settings.activeProvider, model)
+    ) {
+      const entries = await loadUsageEntries();
+      const summary = summarizeUsage(entries);
+      const budget = evaluateBudgetStatus(summary, settings);
+      if (budget.shouldBlock) {
+        const capMsg =
+          settings.language === 'he'
+            ? `⚠️ הגעת לתקרת ההוצאה החודשית שהגדרת ($${budget.spentUsd.toFixed(2)} מתוך $${budget.capUsd.toFixed(2)}). הבקשה נחסמה מקומית להגנה על התקציב — ניתן לעדכן או לאפס את התקרה בהגדרות ← ספקי AI.`
+            : `⚠️ Monthly spending cap reached ($${budget.spentUsd.toFixed(2)} of $${budget.capUsd.toFixed(2)}). Request blocked locally to protect your budget — adjust or reset the cap in Settings → AI Providers.`;
+        set((s) => ({
+          streamError: capMsg,
+          fallbackNotice: capMsg,
+          messages: [
+            ...s.messages,
+            {
+              id: `cap-${Date.now()}`,
+              conversationId: s.activeConversationId ?? 'pending',
+              role: 'assistant',
+              content: capMsg,
+              attachments: [],
+              createdAt: Date.now(),
+            },
+          ],
+        }));
+        return;
+      }
+    }
 
     const displayContent = trimmed || (settings.language === 'en' ? 'Explain the attached image.' : 'הסבר את התמונה המצורפת.');
     const initialActiveId = opts?.targetConversationId ?? get().activeConversationId;
@@ -816,8 +865,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         settings,
         {
           model,
-          systemPrompt: settings.systemPrompt,
+          systemPrompt: buildEffectiveSystemPrompt(
+            settings.systemPrompt,
+            Boolean(settings.diagramPromptEnabled)
+          ),
           messages: contextWindow,
+          thinkingLevel: settings.thinkingLevel,
           signal: abortController.signal,
           onModelFallback: (fromModel, toModel) => {
             accumulated = '';
@@ -873,22 +926,29 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         }
       );
 
-      // Record local-first usage estimate for cost/latency visibility
-      const inputToks = estimateTokens(displayContent) + attachments.length * 260;
-      const outputToks = estimateTokens(result.text);
+      // Record actual provider token usage when available, falling back to local estimation
+      const inputToks = result.usage?.measured
+        ? result.usage.inputTokens
+        : estimateTokens(displayContent) + attachments.length * 260;
+      const outputToks = result.usage?.measured
+        ? result.usage.outputTokens
+        : estimateTokens(result.text);
+      const thoughtsToks = result.usage?.thoughtsTokens ?? 0;
       void recordUsageEntry({
         timestamp: Date.now(),
         providerId: settings.activeProvider,
         model: result.modelUsed || model,
         latencyMs: Math.round(performance.now() - streamStartedAt),
-        measured: false,
+        measured: Boolean(result.usage?.measured),
         inputTokens: inputToks,
         outputTokens: outputToks,
+        thoughtsTokens: thoughtsToks,
         estimatedCostUsd: estimateCostUsd(
           settings.activeProvider,
           result.modelUsed || model,
           inputToks,
-          outputToks
+          outputToks,
+          thoughtsToks
         ),
         failureCategory: 'none',
       });
@@ -1019,7 +1079,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ? null
         : err instanceof Error
           ? err.message
-          : 'אירעה שגיאה בלתי צפויה בעת קבלת תשובה.';
+          : settings.language === 'he'
+            ? 'אירעה שגיאה בלתי צפויה בעת קבלת תשובה.'
+            : 'An unexpected error occurred while receiving the response.';
 
       void recordUsageEntry({
         timestamp: Date.now(),
@@ -1128,7 +1190,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         settings,
         {
           model,
-          systemPrompt: settings.systemPrompt,
+          systemPrompt: buildEffectiveSystemPrompt(
+            settings.systemPrompt,
+            Boolean(settings.diagramPromptEnabled)
+          ),
+          thinkingLevel: settings.thinkingLevel,
           messages: contextMessages.map((m) => ({
             role: m.role,
             content: m.content,
@@ -1189,6 +1255,33 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       if (result.modelUsed && result.modelUsed !== settings.activeModel) {
         void get().updateSettings({ activeModel: result.modelUsed });
       }
+
+      // Record usage for regenerated responses as well
+      const regenIn = result.usage?.measured
+        ? result.usage.inputTokens
+        : estimateTokens(contextMessages.map((m) => m.content).join('\n'));
+      const regenOut = result.usage?.measured
+        ? result.usage.outputTokens
+        : estimateTokens(result.text);
+      const regenThoughts = result.usage?.thoughtsTokens ?? 0;
+      void recordUsageEntry({
+        timestamp: Date.now(),
+        providerId: settings.activeProvider,
+        model: result.modelUsed || model,
+        latencyMs: 0,
+        measured: Boolean(result.usage?.measured),
+        inputTokens: regenIn,
+        outputTokens: regenOut,
+        thoughtsTokens: regenThoughts,
+        estimatedCostUsd: estimateCostUsd(
+          settings.activeProvider,
+          result.modelUsed || model,
+          regenIn,
+          regenOut,
+          regenThoughts
+        ),
+        failureCategory: 'none',
+      });
 
       flushCompanionDelta();
       await tauriApi.dbUpdateMessageContent(assistantMessageId, result.text);

@@ -6,9 +6,22 @@ import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import { Check, Copy } from 'lucide-react';
 import { copyTextToClipboard } from '@shared/clipboard';
+import { useAppStore } from '@/store/useAppStore';
+import { DiagramBlock } from './DiagramBlock';
 
 interface MarkdownRendererProps {
   content: string;
+}
+
+function extractNodeText(node: React.ReactNode): string {
+  if (typeof node === 'string') return node;
+  if (typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractNodeText).join('');
+  if (React.isValidElement(node)) {
+    const props = node.props as { children?: React.ReactNode };
+    return extractNodeText(props.children);
+  }
+  return '';
 }
 
 function CodeBlock({
@@ -18,23 +31,18 @@ function CodeBlock({
   className?: string;
   children?: React.ReactNode;
 }) {
+  const isHe = useAppStore((s) => s.settings.language === 'he');
   const [copied, setCopied] = useState(false);
-  const match = /language-(\w+)/.exec(className || '');
-  const lang = match?.[1] || 'code';
+  const match = /language-([\w-]+)/.exec(className || '');
+  const lang = (match?.[1] || 'code').toLowerCase();
 
-  const extractText = (node: React.ReactNode): string => {
-    if (typeof node === 'string') return node;
-    if (typeof node === 'number') return String(node);
-    if (Array.isArray(node)) return node.map(extractText).join('');
-    if (React.isValidElement(node)) {
-      const props = node.props as { children?: React.ReactNode };
-      return extractText(props.children);
-    }
-    return '';
-  };
+  if (lang === 'mermaid' || lang === 'svg') {
+    const raw = extractNodeText(children).replace(/\n$/, '');
+    return <DiagramBlock kind={lang} code={raw} />;
+  }
 
   const handleCopy = () => {
-    const raw = extractText(children).replace(/\n$/, '');
+    const raw = extractNodeText(children).replace(/\n$/, '');
     void copyTextToClipboard(raw).then((ok) => {
       if (ok) {
         setCopied(true);
@@ -58,12 +66,12 @@ function CodeBlock({
           {copied ? (
             <>
               <Check className="h-3.5 w-3.5 text-emerald-400" />
-              <span>הועתק</span>
+              <span>{isHe ? 'הועתק' : 'Copied'}</span>
             </>
           ) : (
             <>
               <Copy className="h-3.5 w-3.5" />
-              <span>העתק</span>
+              <span>{isHe ? 'העתק' : 'Copy'}</span>
             </>
           )}
         </button>

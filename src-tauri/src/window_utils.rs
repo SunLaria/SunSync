@@ -106,13 +106,16 @@ pub fn set_exclude_from_capture(window: &WebviewWindow, exclude: bool) -> Result
 mod floating_hud {
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
-        IsIconic, IsWindow, PostMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-        ShowWindow, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, MA_NOACTIVATE,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-        SWP_SHOWWINDOW, SW_HIDE, WM_ACTIVATE, WM_APP, WM_MOUSEACTIVATE, WNDPROC, WS_EX_APPWINDOW,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        BringWindowToTop, CallWindowProcW, GetForegroundWindow, GetWindowLongPtrW,
+        GetWindowThreadProcessId, IsIconic, IsWindow, PostMessageW, SetForegroundWindow,
+        SetWindowLongPtrW, SetWindowPos, ShowWindow, GWLP_WNDPROC, GWL_EXSTYLE, HWND_NOTOPMOST,
+        HWND_TOPMOST, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WM_ACTIVATE,
+        WM_APP, WM_MOUSEACTIVATE, WNDPROC, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        WS_EX_TOPMOST,
     };
 
     const WM_POINTERACTIVATE_MSG: u32 = 0x024B;
@@ -240,6 +243,37 @@ mod floating_hud {
     pub fn hide_hwnd(hwnd: HWND) {
         unsafe {
             let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+
+    /// Reliably grants OS foreground & keyboard focus to `hwnd`, even when called after
+    /// interacting with a `WS_EX_NOACTIVATE` capture overlay or across multiple monitors
+    /// where Windows' foreground lock would otherwise silently ignore `SetForegroundWindow`.
+    pub fn force_foreground_window(hwnd: HWND) {
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+            if GetForegroundWindow().0 == hwnd.0 {
+                let _ = SetFocus(hwnd);
+                return;
+            }
+            let fg = GetForegroundWindow();
+            let fg_tid = if !fg.0.is_null() {
+                GetWindowThreadProcessId(fg, None)
+            } else {
+                0
+            };
+            let cur_tid = GetCurrentThreadId();
+            let attached = fg_tid != 0
+                && fg_tid != cur_tid
+                && AttachThreadInput(fg_tid, cur_tid, true).as_bool();
+
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+            let _ = SetFocus(hwnd);
+
+            if attached {
+                let _ = AttachThreadInput(fg_tid, cur_tid, false);
+            }
         }
     }
 
@@ -429,16 +463,13 @@ pub fn activate_main_panel_for_input(window: &WebviewWindow) {
     {
         use std::sync::atomic::Ordering;
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
         floating_hud::remember_external_foreground();
         floating_hud::MAIN_NOACTIVATE.store(false, Ordering::Release);
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0);
             floating_hud::apply_hud_exstyle(hwnd, false);
-            unsafe {
-                let _ = SetForegroundWindow(hwnd);
-            }
+            floating_hud::force_foreground_window(hwnd);
         }
         let _ = window.set_focus();
     }
@@ -497,8 +528,8 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bo
         use std::sync::atomic::Ordering;
         use windows::Win32::Foundation::HWND;
         use windows::Win32::UI::WindowsAndMessaging::{
-            SetForegroundWindow, SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
+            SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
         };
 
         if let Ok(raw_hwnd) = window.hwnd() {
@@ -531,8 +562,8 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bo
                         0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
                     );
-                    let _ = SetForegroundWindow(hwnd);
                 }
+                floating_hud::force_foreground_window(hwnd);
                 let _ = window.set_focus();
                 crate::diagnostics::record("info", "window", "show_main_panel HUD (typing focus)");
             }

@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
+import { useAppStore } from '@/store/useAppStore';
 
 interface ImageLightboxProps {
   src: string | null;
@@ -7,6 +8,7 @@ interface ImageLightboxProps {
 }
 
 export const ImageLightbox: React.FC<ImageLightboxProps> = ({ src, onClose }) => {
+  const isHe = useAppStore((s) => s.settings.language === 'he');
   useEffect(() => {
     if (!src) return;
     const onKey = (e: KeyboardEvent) => {
@@ -27,7 +29,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ src, onClose }) =>
         type="button"
         onClick={onClose}
         className="absolute right-4 top-4 rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20"
-        title="סגור"
+        title={isHe ? 'סגור' : 'Close'}
       >
         <X className="h-5 w-5" />
       </button>

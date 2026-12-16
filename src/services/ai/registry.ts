@@ -131,13 +131,13 @@ export async function findBestWorkingModel(params: {
   }
 
   const shortReason = (status?: number, msg?: string): string => {
-    if (status === 429) return '429 מכסה';
-    if (status === 503) return '503 עומס';
-    if (status === 404) return '404 לא זמין';
-    if (status === 403) return '403 חסום';
+    if (status === 429) return isHe ? '429 מכסה' : '429 quota';
+    if (status === 503) return isHe ? '503 עומס' : '503 busy';
+    if (status === 404) return isHe ? '404 לא זמין' : '404 unavailable';
+    if (status === 403) return isHe ? '403 חסום' : '403 forbidden';
     if (status) return `HTTP ${status}`;
     if (msg?.includes('TIMEOUT')) return 'timeout';
-    return (msg || 'שגיאה').slice(0, 36);
+    return (msg || (isHe ? 'שגיאה' : 'error')).slice(0, 36);
   };
 
   // For local servers (Ollama / LM Studio), only probe once
@@ -153,10 +153,18 @@ export async function findBestWorkingModel(params: {
           selectedLabel: first.label,
           discoveredModels: liveDiscovered.length > 0 ? liveDiscovered : undefined,
           skippedCount: 0,
-          message: res.message,
+          message: isHe
+            ? `שרת מקומי (${providerId}) זמין ופעיל!`
+            : `Local server (${providerId}) is ready!`,
         };
       }
-      return { ok: false, skippedCount: 0, message: res.message };
+      return {
+        ok: false,
+        skippedCount: 0,
+        message: isHe
+          ? `השרת המקומי לא הגיב (${res.message})`
+          : res.message,
+      };
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return cancelledResult();
       return { ok: false, skippedCount: 0, message: e instanceof Error ? e.message : String(e) };

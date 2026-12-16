@@ -16,7 +16,7 @@ import { STRINGS } from '@shared/i18n';
 import type { ProviderId } from '@shared/types';
 import { tauriApi } from '@/lib/tauri';
 import { getEffectiveModels } from '@/services/ai/modelDiscovery';
-import { PROVIDER_CATALOG } from '@/services/ai/types';
+import { localizeModelBadge, PROVIDER_CATALOG } from '@/services/ai/types';
 import { useAppStore } from '@/store/useAppStore';
 
 interface HeaderProps {
@@ -211,7 +211,7 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
                                           : 'bg-accent-soft text-accent'
                                       }`}
                                     >
-                                      {m.badge}
+                                      {localizeModelBadge(m.badge, settings.language)}
                                     </span>
                                   )
                                 )}

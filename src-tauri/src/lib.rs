@@ -63,7 +63,7 @@ pub fn run() {
                 // Ignore duplicate autostart/minimized launches
             } else {
                 // App shortcut launched while already running: bring to screen & start a fresh New Chat
-                let _ = commands::show_main_panel(app.clone(), Some(false));
+                let _ = commands::show_main_panel(app.clone(), Some(true));
                 let _ = app.emit("app-shortcut-launched", ());
             }
         }))
@@ -344,7 +344,7 @@ pub fn run() {
                 .tooltip("SunSync — AI Study Assistant & Live Companion")
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
                     "open" => {
-                        let _ = commands::show_main_panel(app_handle.clone(), Some(false));
+                        let _ = commands::show_main_panel(app_handle.clone(), Some(true));
                     }
                     "capture_region" => {
                         let _ = app_handle.emit("hotkey-capture-triggered", ());
@@ -356,7 +356,7 @@ pub fn run() {
                         let _ = commands::reset_main_panel_bounds(app_handle.clone());
                     }
                     "settings" => {
-                        let _ = commands::show_main_panel(app_handle.clone(), Some(false));
+                        let _ = commands::show_main_panel(app_handle.clone(), Some(true));
                         let _ = app_handle.emit("open-settings", ());
                     }
                     "quit" => {

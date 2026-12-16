@@ -146,25 +146,48 @@ export class GeminiProvider implements AIProvider {
   }
 
   async streamChat(req: AIStreamRequest): Promise<AICompletionResult> {
-    const text = await this.streamWithModel(req.model, req);
-    return { text, modelUsed: req.model };
+    return this.streamWithModel(req.model, req);
   }
 
-  private async streamWithModel(model: string, req: AIStreamRequest): Promise<string> {
+  private async streamWithModel(model: string, req: AIStreamRequest): Promise<AICompletionResult> {
     const { url, headers } = this.buildEndpoint(model, 'streamGenerateContent');
+    const generationConfig: Record<string, unknown> = {
+      temperature: req.temperature ?? 0.4,
+      maxOutputTokens: req.maxTokens ?? 8192,
+    };
+
+    // Apply thinkingBudget for Gemini 2.5 / 3 / 4 models when user explicitly selects a thinking level
+    if (
+      req.thinkingLevel &&
+      req.thinkingLevel !== 'auto' &&
+      /gemini-(2\.5|3|4|5)/i.test(model)
+    ) {
+      const budgetMap: Record<string, number> = {
+        low: 1024,
+        medium: 4096,
+        high: 12288,
+        xhigh: 24576,
+      };
+      const budget = budgetMap[req.thinkingLevel];
+      if (budget) {
+        generationConfig.thinkingConfig = { thinkingBudget: budget };
+        if ((generationConfig.maxOutputTokens as number) < budget + 4096) {
+          generationConfig.maxOutputTokens = Math.min(65536, budget + 8192);
+        }
+      }
+    }
+
     const payload = {
       systemInstruction: req.systemPrompt
         ? { parts: [{ text: req.systemPrompt }] }
         : undefined,
       contents: toGeminiContents(req.messages),
-      generationConfig: {
-        temperature: req.temperature ?? 0.4,
-        maxOutputTokens: req.maxTokens ?? 8192,
-      },
+      generationConfig,
     };
 
     let fullText = '';
     let sseBuffer = '';
+    let measuredUsage: AICompletionResult['usage'] | undefined;
 
     await transportStream(
       {
@@ -187,13 +210,22 @@ export class GeminiProvider implements AIProvider {
           if (!jsonStr || jsonStr === '[DONE]') continue;
           try {
             const parsed = JSON.parse(jsonStr);
-            const parts: Array<{ text?: string }> =
+            const parts: Array<{ text?: string; thought?: boolean }> =
               parsed?.candidates?.[0]?.content?.parts ?? [];
             for (const p of parts) {
-              if (p.text) {
+              if (p.text && !p.thought) {
                 fullText += p.text;
                 req.onToken(p.text);
               }
+            }
+            const um = parsed?.usageMetadata;
+            if (um && (typeof um.promptTokenCount === 'number' || typeof um.candidatesTokenCount === 'number')) {
+              measuredUsage = {
+                inputTokens: Number(um.promptTokenCount ?? 0),
+                outputTokens: Number(um.candidatesTokenCount ?? 0),
+                thoughtsTokens: Number(um.thoughtsTokenCount ?? 0),
+                measured: true,
+              };
             }
           } catch {
             // Partial JSON line handled on next chunk
@@ -202,7 +234,7 @@ export class GeminiProvider implements AIProvider {
       }
     );
 
-    return fullText;
+    return { text: fullText, modelUsed: model, usage: measuredUsage };
   }
 
   async completeJSON(
@@ -265,7 +297,7 @@ export class GeminiProvider implements AIProvider {
         signal,
       });
       if (res.status >= 200 && res.status < 300) {
-        return { ok: true, status: res.status, message: `מחובר בהצלחה ל-${model}` };
+        return { ok: true, status: res.status, message: `Connected to ${model}` };
       }
       return {
         ok: false,

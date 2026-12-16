@@ -152,8 +152,8 @@ pub fn toggle_main_panel(app: AppHandle) -> Result<(), String> {
         if win.is_visible().unwrap_or(false) && !win.is_minimized().unwrap_or(false) {
             let _ = app.emit("panel-request-close", ());
         } else {
-            // Smart Hybrid: focuses normally on desktop, floats non-activating over fullscreen YouTube/Zoom
-            show_main_panel(app, Some(false))?;
+            // Focus chat input immediately when opening the panel
+            show_main_panel(app, Some(true))?;
         }
     }
     Ok(())
@@ -432,7 +432,7 @@ pub async fn capture_full_virtual_screen(
     .map_err(|e| format!("Full capture thread error: {e}"))??;
 
     if open_pc_panel {
-        show_main_panel(app.clone(), Some(false))?;
+        show_main_panel(app.clone(), Some(true))?;
     }
 
     let _ = app.emit(
@@ -440,7 +440,7 @@ pub async fn capture_full_virtual_screen(
         QuickActionCaptureEvent {
             screenshot: shot.clone(),
             prompt: None,
-            action_label: Some("כל המסכים".to_string()),
+            action_label: Some("All screens".to_string()),
             custom_mode: true,
             open_pc_panel,
         },
@@ -542,9 +542,8 @@ pub async fn complete_region_capture(
     }
 
     if open_pc_panel || custom_mode {
-        // When showing after a Quick Action (non-custom), avoid stealing foreground focus
-        // from fullscreen YouTube/Zoom so the Windows Taskbar stays hidden!
-        show_main_panel(app.clone(), Some(custom_mode))?;
+        // Focus chat input immediately after capture (both custom question and quick action)
+        show_main_panel(app.clone(), Some(true))?;
     }
 
     Ok(())

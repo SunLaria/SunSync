@@ -94,19 +94,29 @@ try {
     $ArtifactNames = @("SunSync-Portable.zip", "SunSync-Setup.exe", "SunSync.msi")
     $ChecksumLines = @()
     $ManifestArtifacts = @()
-    foreach ($name in $ArtifactNames) {
-        $full = Join-Path $ReleaseDir $name
-        if (Test-Path $full) {
-            $hash = (Get-FileHash -Path $full -Algorithm SHA256).Hash.ToLowerInvariant()
-            $len = (Get-Item $full).Length
-            $ChecksumLines += "$hash  $name"
-            $ManifestArtifacts += @{
-                name = $name
-                sizeBytes = $len
-                sha256 = $hash
-                signed = $false
+    $Sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($name in $ArtifactNames) {
+            $full = Join-Path $ReleaseDir $name
+            if (Test-Path $full) {
+                $stream = [System.IO.File]::OpenRead($full)
+                try {
+                    $hash = ([System.BitConverter]::ToString($Sha256.ComputeHash($stream)) -replace "-", "").ToLowerInvariant()
+                } finally {
+                    $stream.Dispose()
+                }
+                $len = (Get-Item $full).Length
+                $ChecksumLines += "$hash  $name"
+                $ManifestArtifacts += @{
+                    name = $name
+                    sizeBytes = $len
+                    sha256 = $hash
+                    signed = $false
+                }
             }
         }
+    } finally {
+        $Sha256.Dispose()
     }
     Set-Content -Path (Join-Path $ReleaseDir "checksums.sha256") -Value ($ChecksumLines -join "`n") -Encoding UTF8
 
