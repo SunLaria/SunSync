@@ -7,6 +7,8 @@ export interface TransportRequest {
   body?: string;
   googleOAuthClientId?: string;
   timeoutMs?: number;
+  /** Longest silence allowed between two chunks of a stream (default 16s). */
+  idleTimeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -123,7 +125,8 @@ export async function transportStream(
     let unlisten: (() => void) | null = null;
     let lastStatus = 200;
     let idleWatchdog: number | null = null;
-    const STREAM_STALL_WATCHDOG_MS = 20_000;
+    // A little longer than the backend's own limit, which should fire first
+    const STREAM_STALL_WATCHDOG_MS = req.idleTimeoutMs ? req.idleTimeoutMs + 4_000 : 20_000;
 
     const clearWatchdog = () => {
       if (idleWatchdog !== null) {
@@ -210,6 +213,7 @@ export async function transportStream(
           body: req.body,
           googleOAuthClientId: req.googleOAuthClientId,
           timeoutMs: req.timeoutMs,
+          idleTimeoutMs: req.idleTimeoutMs,
         });
       })
       .catch((err) => {

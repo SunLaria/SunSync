@@ -36,3 +36,7 @@ The diagnostic export produced by `diagnostics_export` intentionally **excludes*
 - Screenshots and attachment blobs
 - Conversation titles, messages, and prompts
 - Unnecessary personally identifiable information
+
+## Local Backup
+
+A snapshot of the database (`sunsync.db.bak`, same folder) is refreshed shortly after startup, every 30 minutes and on quit. It restores a missing or damaged `sunsync.db`. Deleted conversations leave it at the next refresh. To erase everything, delete both files.

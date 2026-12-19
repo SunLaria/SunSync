@@ -36,6 +36,8 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, 'index.html'),
         overlay: path.resolve(__dirname, 'overlay.html'),
+        viewer: path.resolve(__dirname, 'viewer.html'),
+        print: path.resolve(__dirname, 'print.html'),
       },
     },
   },

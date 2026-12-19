@@ -8,10 +8,15 @@ import { Check, Copy } from 'lucide-react';
 import { copyTextToClipboard } from '@shared/clipboard';
 import { useAppStore } from '@/store/useAppStore';
 import { DiagramBlock } from './DiagramBlock';
+import { PdfCard } from './PdfCard';
 
 interface MarkdownRendererProps {
   content: string;
+  /** True while this message is still being generated. */
+  streaming?: boolean;
 }
+
+const StreamingContext = React.createContext(false);
 
 function extractNodeText(node: React.ReactNode): string {
   if (typeof node === 'string') return node;
@@ -33,12 +38,23 @@ function CodeBlock({
 }) {
   const isHe = useAppStore((s) => s.settings.language === 'he');
   const [copied, setCopied] = useState(false);
+  const streaming = React.useContext(StreamingContext);
   const match = /language-([\w-]+)/.exec(className || '');
   const lang = (match?.[1] || 'code').toLowerCase();
 
   if (lang === 'mermaid' || lang === 'svg') {
     const raw = extractNodeText(children).replace(/\n$/, '');
     return <DiagramBlock kind={lang} code={raw} />;
+  }
+
+  if (lang === 'pdf') {
+    const raw = extractNodeText(children).replace(/\n$/, '');
+    // The phone companion cannot write files on the PC, so it shows the document itself
+    return '__TAURI_INTERNALS__' in window ? (
+      <PdfCard markdown={raw} streaming={streaming} />
+    ) : (
+      <MarkdownRenderer content={raw} />
+    );
   }
 
   const handleCopy = () => {
@@ -128,18 +144,22 @@ const markdownComponents: Components = {
   },
 };
 
-export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(({ content }) => {
-  return (
-    <div className="studylens-prose select-text">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex, rehypeHighlight]}
-        components={markdownComponents}
-      >
-        {content}
-      </ReactMarkdown>
-    </div>
-  );
-});
+export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(
+  ({ content, streaming = false }) => {
+    return (
+      <StreamingContext.Provider value={streaming}>
+        <div className="studylens-prose select-text">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, remarkMath]}
+            rehypePlugins={[rehypeKatex, rehypeHighlight]}
+            components={markdownComponents}
+          >
+            {content}
+          </ReactMarkdown>
+        </div>
+      </StreamingContext.Provider>
+    );
+  }
+);
 
 MarkdownRenderer.displayName = 'MarkdownRenderer';

@@ -105,8 +105,13 @@ pub fn set_exclude_from_capture(window: &WebviewWindow, exclude: bool) -> Result
 #[cfg(windows)]
 mod floating_hud {
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Shell::{ITaskbarList2, TaskbarList};
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, CallWindowProcW, GetForegroundWindow, GetWindowLongPtrW,
@@ -115,7 +120,8 @@ mod floating_hud {
         HWND_TOPMOST, MA_NOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
         SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, WM_ACTIVATE,
         WM_APP, WM_MOUSEACTIVATE, WNDPROC, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-        WS_EX_TOPMOST,
+        WS_EX_TOPMOST, GetClassNameW, GetWindowRect, IsWindowVisible, RemovePropW, SetPropW, GWL_STYLE,
+        WS_CAPTION,
     };
 
     const WM_POINTERACTIVATE_MSG: u32 = 0x024B;
@@ -176,10 +182,138 @@ mod floating_hud {
         }
     }
 
+    /// Tells the shell to ignore this window when deciding whether a fullscreen app is active,
+    /// so showing / focusing our floating panels never pops the Taskbar over fullscreen video.
+    pub fn mark_non_rude(hwnd: HWND) {
+        unsafe {
+            let _ = SetPropW(hwnd, windows::core::w!("NonRudeHWND"), HANDLE(std::ptr::dangling_mut()));
+        }
+    }
+
+    /// The window currently declared "fullscreen" to the shell (0 = none).
+    static MARKED_FULLSCREEN: AtomicIsize = AtomicIsize::new(0);
+    static UNMARK_PENDING: AtomicBool = AtomicBool::new(false);
+    const WM_APP_UNMARK_FULLSCREEN: u32 = WM_APP + 0x52;
+    /// Un-declaring while focus is still changing hands makes the Taskbar flash, so wait a beat.
+    const UNMARK_DELAY: std::time::Duration = std::time::Duration::from_millis(450);
+
+    /// While the user types over a fullscreen app our window must hold the foreground, and
+    /// `NonRudeHWND` alone does not keep the Taskbar down after a real mouse click. So for exactly
+    /// that period we declare the window fullscreen (`ITaskbarList2::MarkFullscreenWindow`),
+    /// which keeps the Taskbar underneath it.
+    fn set_taskbar_suppressed(hwnd: HWND, on: bool) {
+        let marked = MARKED_FULLSCREEN.load(Ordering::Acquire) == hwnd.0 as isize;
+        if on {
+            UNMARK_PENDING.store(false, Ordering::Release);
+            if !marked {
+                declare_fullscreen(hwnd, true);
+            }
+        } else if marked && !UNMARK_PENDING.swap(true, Ordering::AcqRel) {
+            let target = hwnd.0 as isize;
+            std::thread::spawn(move || {
+                std::thread::sleep(UNMARK_DELAY);
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(target as *mut _),
+                        WM_APP_UNMARK_FULLSCREEN,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            });
+        }
+    }
+
+    fn declare_fullscreen(hwnd: HWND, on: bool) {
+        MARKED_FULLSCREEN.store(if on { hwnd.0 as isize } else { 0 }, Ordering::Release);
+        unsafe {
+            if on {
+                let _ = RemovePropW(hwnd, windows::core::w!("NonRudeHWND"));
+            }
+            let taskbar: windows::core::Result<ITaskbarList2> =
+                CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER);
+            if let Ok(taskbar) = taskbar {
+                if taskbar.HrInit().is_ok() {
+                    let _ = taskbar.MarkFullscreenWindow(hwnd, on);
+                }
+            }
+            if !on {
+                mark_non_rude(hwnd);
+            }
+        }
+    }
+
+    /// The shell re-evaluates on activation, so repeat the declaration once we hold the foreground.
+    pub fn reassert_taskbar_suppressed(hwnd: HWND) {
+        if MARKED_FULLSCREEN.load(Ordering::Acquire) == hwnd.0 as isize {
+            declare_fullscreen(hwnd, true);
+        }
+    }
+
+    /// Already focused for typing: repeating the activation (second click, double click)
+    /// would only make the shell re-evaluate and raise the Taskbar.
+    pub fn is_typing_in(hwnd: HWND) -> bool {
+        !MAIN_NOACTIVATE.load(Ordering::Acquire) && unsafe { GetForegroundWindow().0 == hwnd.0 }
+    }
+
+    /// Before hiding a window we typed in over fullscreen video, hand focus straight back to the
+    /// video, so Windows never picks another window (and flashes the Taskbar) in between.
+    pub fn release_focus_to_fullscreen(hwnd: HWND) {
+        if MARKED_FULLSCREEN.load(Ordering::Acquire) == hwnd.0 as isize {
+            restore_last_external_foreground();
+        }
+    }
+
+    /// True when the app the user is looking at covers its whole monitor without a title bar
+    /// (fullscreen video, Zoom, slideshow, game).
+    pub fn is_external_fullscreen_active() -> bool {
+        unsafe {
+            let mut hwnd = GetForegroundWindow();
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == std::process::id() {
+                hwnd = HWND(LAST_EXTERNAL_FG.load(Ordering::Acquire) as *mut _);
+            }
+            if hwnd.0.is_null()
+                || !IsWindow(hwnd).as_bool()
+                || !IsWindowVisible(hwnd).as_bool()
+                || IsIconic(hwnd).as_bool()
+            {
+                return false;
+            }
+            let mut class = [0u16; 64];
+            let len = GetClassNameW(hwnd, &mut class).max(0) as usize;
+            let class = String::from_utf16_lossy(&class[..len]);
+            if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
+                return false;
+            }
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            if style & WS_CAPTION.0 == WS_CAPTION.0 {
+                return false;
+            }
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_err() {
+                return false;
+            }
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+                return false;
+            }
+            let m = info.rcMonitor;
+            rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom
+        }
+    }
+
     /// Configures permanent floating HUD extended style:
     /// `WS_EX_TOOLWINDOW | WS_EX_TOPMOST` + optional `WS_EX_NOACTIVATE`, stripping `WS_EX_APPWINDOW`.
     /// Never flips `WS_EX_TOOLWINDOW` off at runtime -> zero Taskbar glitches or visibility races.
     pub fn apply_hud_exstyle(hwnd: HWND, noactivate: bool) {
+        // Every switch into / out of typing mode passes through here
+        set_taskbar_suppressed(hwnd, !noactivate && is_external_fullscreen_active());
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let tool = WS_EX_TOOLWINDOW.0 as isize;
@@ -254,6 +388,7 @@ mod floating_hud {
             let _ = SetForegroundWindow(hwnd);
             if GetForegroundWindow().0 == hwnd.0 {
                 let _ = SetFocus(hwnd);
+                reassert_taskbar_suppressed(hwnd);
                 return;
             }
             let fg = GetForegroundWindow();
@@ -274,6 +409,7 @@ mod floating_hud {
             if attached {
                 let _ = AttachThreadInput(fg_tid, cur_tid, false);
             }
+            reassert_taskbar_suppressed(hwnd);
         }
     }
 
@@ -310,6 +446,12 @@ mod floating_hud {
         noact_flag: &AtomicBool,
         orig_proc_slot: &AtomicIsize,
     ) -> LRESULT {
+        if msg == WM_APP_UNMARK_FULLSCREEN {
+            if UNMARK_PENDING.swap(false, Ordering::AcqRel) {
+                declare_fullscreen(hwnd, false);
+            }
+            return LRESULT(0);
+        }
         if noact_flag.load(Ordering::Acquire) {
             if msg == WM_MOUSEACTIVATE {
                 return LRESULT(MA_NOACTIVATE as isize);
@@ -383,7 +525,20 @@ mod floating_hud {
                 slot.store(prev, Ordering::Release);
             }
         }
+        mark_non_rude(hwnd);
         apply_hud_exstyle(hwnd, true);
+    }
+}
+
+/// Whether a fullscreen external app is currently in front (never steal its focus uninvited).
+pub fn is_external_fullscreen_active() -> bool {
+    #[cfg(windows)]
+    {
+        floating_hud::is_external_fullscreen_active()
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 
@@ -401,6 +556,40 @@ pub fn install_fullscreen_overlay_subclass(window: &WebviewWindow, is_overlay: b
     #[cfg(not(windows))]
     {
         let _ = (window, is_overlay);
+    }
+}
+
+/// Orders the chat and the pinned window: whichever the user touched last stays on top.
+/// While the pinned window is on top it is *owned* by the chat, so Windows keeps it there however
+/// often the chat is re-raised; otherwise the two are independent and the chat is lifted over it.
+pub fn set_pinned_layer(viewer: &WebviewWindow, main: &WebviewWindow, viewer_on_top: bool) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowLongPtrW, SetWindowPos, GWLP_HWNDPARENT, HWND_TOPMOST, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+        };
+        if let (Ok(viewer), Ok(main)) = (viewer.hwnd(), main.hwnd()) {
+            let (viewer, main) = (HWND(viewer.0), HWND(main.0));
+            let owner = if viewer_on_top { main.0 as isize } else { 0 };
+            unsafe {
+                let _ = SetWindowLongPtrW(viewer, GWLP_HWNDPARENT, owner);
+                let _ = SetWindowPos(
+                    if viewer_on_top { viewer } else { main },
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (viewer, main, viewer_on_top);
     }
 }
 
@@ -445,6 +634,7 @@ pub fn hide_main_panel_cleanly(window: &WebviewWindow) {
         floating_hud::MAIN_NOACTIVATE.store(true, Ordering::Release);
         if let Ok(raw_hwnd) = window.hwnd() {
             let hwnd = HWND(raw_hwnd.0);
+            floating_hud::release_focus_to_fullscreen(hwnd);
             floating_hud::hide_hwnd(hwnd);
             floating_hud::apply_hud_exstyle(hwnd, true);
         }
@@ -464,6 +654,11 @@ pub fn activate_main_panel_for_input(window: &WebviewWindow) {
         use std::sync::atomic::Ordering;
         use windows::Win32::Foundation::HWND;
 
+        if let Ok(raw_hwnd) = window.hwnd() {
+            if floating_hud::is_typing_in(HWND(raw_hwnd.0)) {
+                return;
+            }
+        }
         floating_hud::remember_external_foreground();
         floating_hud::MAIN_NOACTIVATE.store(false, Ordering::Release);
         if let Ok(raw_hwnd) = window.hwnd() {
@@ -646,6 +841,116 @@ pub fn position_overlay_on_virtual_screen(
     Ok(())
 }
 
+/// Shows the floating image viewer window as a TOPMOST toolwindow WITHOUT stealing keyboard focus
+/// from the chat input.
+pub fn show_viewer_window(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        if let Ok(raw_hwnd) = window.hwnd() {
+            let hwnd = HWND(raw_hwnd.0);
+            // The viewer has no text input, so it never needs keyboard focus
+            floating_hud::mark_non_rude(hwnd);
+            floating_hud::apply_hud_exstyle(hwnd, true);
+            floating_hud::lift_to_absolute_top_noactivate(hwnd);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.set_always_on_top(true);
+        let _ = window.show();
+    }
+}
+
+/// Hides the floating image viewer window cleanly without touching foreground focus.
+pub fn hide_viewer_window(window: &WebviewWindow) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        if let Ok(raw_hwnd) = window.hwnd() {
+            floating_hud::hide_hwnd(HWND(raw_hwnd.0));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window.hide();
+    }
+}
+
+/// Positions the floating image viewer BESIDE the main chat window (never overlapping it):
+/// - dock == "left"  -> opens to the RIGHT of the chat window
+/// - dock == "right" -> opens to the LEFT of the chat window
+/// - dock == "center" -> picks whichever side of chat has more room
+pub fn position_viewer_beside_main(
+    viewer: &WebviewWindow,
+    main: &WebviewWindow,
+    dock: &str,
+    already_open: usize,
+    (width, height): (f64, f64),
+) {
+    let main_pos = match main.outer_position() {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+    let main_size = match main.outer_size() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let monitor = main
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| main.primary_monitor().ok().flatten());
+    let Some(mon) = monitor else { return };
+
+    let mp = mon.position();
+    let ms = mon.size();
+    let scale = mon.scale_factor();
+    let mon_left = mp.x;
+    let mon_top = mp.y;
+    let mon_right = mp.x + ms.width as i32;
+    let mon_bottom = mp.y + ms.height as i32;
+
+    let gap = (12.0 * scale) as i32;
+    let margin = (12.0 * scale) as i32;
+    let vw = ((width * scale) as i32).min((ms.width as i32 - margin * 2).max(240));
+    let vh = ((height * scale) as i32).min((ms.height as i32 - margin * 2).max(200));
+
+    let right_x = main_pos.x + main_size.width as i32 + gap;
+    let left_x = main_pos.x - vw - gap;
+    let space_right = mon_right - (main_pos.x + main_size.width as i32);
+    let space_left = main_pos.x - mon_left;
+
+    let prefer_right = match dock {
+        "left" => true,
+        "right" => false,
+        _ => space_right >= space_left,
+    };
+
+    let raw_x = if prefer_right {
+        if right_x + vw <= mon_right - margin || space_right >= space_left {
+            right_x
+        } else {
+            left_x
+        }
+    } else if left_x >= mon_left + margin || space_left >= space_right {
+        left_x
+    } else {
+        right_x
+    };
+
+    // Cascade additional windows so each title bar stays reachable
+    let step = (34.0 * scale) as i32 * already_open as i32;
+    let raw_x = raw_x + step;
+
+    let clamped_x = raw_x.clamp(mon_left + margin, (mon_right - vw - margin).max(mon_left + margin));
+    let clamped_y = (main_pos.y + step)
+        .clamp(mon_top + margin, (mon_bottom - vh - margin).max(mon_top + margin));
+
+    let _ = viewer.set_position(PhysicalPosition::new(clamped_x, clamped_y));
+    let _ = viewer.set_size(PhysicalSize::new(vw as u32, vh as u32));
+}
+
 /// Positions the main floating assistant panel docked cleanly at top-left (default for RTL reading),
 /// top-center, or top-right of the primary monitor with comfortable margins.
 pub fn position_main_panel_dock(window: &WebviewWindow, dock: &str) -> Result<(), String> {
@@ -683,7 +988,7 @@ pub fn read_current_window_bounds(window: &WebviewWindow) -> Option<SavedWindowB
     }
     let pos = window.outer_position().ok()?;
     let size = window.outer_size().ok()?;
-    if pos.x <= -10000 || pos.y <= -10000 || size.width < 320 || size.height < 380 {
+    if pos.x <= -10000 || pos.y <= -10000 || size.width < 200 || size.height < 160 {
         return None;
     }
     Some(SavedWindowBounds {
@@ -697,7 +1002,7 @@ pub fn read_current_window_bounds(window: &WebviewWindow) -> Option<SavedWindowB
 /// Restores saved window position & size ONLY if the header remains safely reachable inside
 /// an actual connected monitor (protects against unplugged second monitors & staggered dead zones).
 pub fn restore_saved_window_bounds(window: &WebviewWindow, bounds: SavedWindowBounds) -> bool {
-    if bounds.width < 320 || bounds.height < 380 || bounds.width > 4200 || bounds.height > 3000 {
+    if bounds.width < 200 || bounds.height < 160 || bounds.width > 4200 || bounds.height > 3000 {
         return false;
     }
     let bw = bounds.width.min(i32::MAX as u32) as i32;
@@ -948,7 +1253,7 @@ pub fn start_native_resize(window: &WebviewWindow, direction: &str) -> Result<()
         use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
         use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetCursorPos, SendMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
+            GetCursorPos, PostMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
             HTTOP, HTTOPLEFT, HTTOPRIGHT, WM_NCLBUTTONDOWN,
         };
 
@@ -977,7 +1282,9 @@ pub fn start_native_resize(window: &WebviewWindow, direction: &str) -> Result<()
             let x_lo = (pt.x as i16) as u16 as u32;
             let y_hi = (pt.y as i16) as u16 as u32;
             let lparam = LPARAM(((y_hi << 16) | x_lo) as isize);
-            let _ = SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(ht_code as usize), lparam);
+            // POST, never SEND: SendMessageW would run Windows' modal resize loop *inside* the
+            // WebView2 IPC callback that invoked us, which can wedge the whole UI permanently.
+            let _ = PostMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(ht_code as usize), lparam);
         }
         Ok(())
     }

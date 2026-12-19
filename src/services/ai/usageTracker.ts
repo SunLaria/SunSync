@@ -62,6 +62,10 @@ const MODEL_PRICING_PER_1M: Array<{ match: RegExp; input: number; output: number
   { match: /gemini-2\.5-flash/i, input: 0.3, output: 2.5 },
   { match: /flash|hydrogen|deepseek-chat/i, input: 0.3, output: 1.2 },
   { match: /gemini-2\.5-pro/i, input: 1.25, output: 10.0 },
+  { match: /claude-(fable|mythos)/i, input: 8.0, output: 40.0 },
+  { match: /claude-opus-5-5/i, input: 4.0, output: 20.0 },
+  { match: /claude-sonnet-5/i, input: 2.0, output: 10.0 },
+  { match: /claude-haiku-5/i, input: 0.1, output: 0.5 },
   { match: /gpt-4o|sonnet|neon|deepseek-reasoner/i, input: 3.0, output: 12.0 },
   { match: /carbon|opus|pro/i, input: 5.0, output: 20.0 },
 ];

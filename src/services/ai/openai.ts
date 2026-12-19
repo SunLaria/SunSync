@@ -2,12 +2,16 @@ import type { ProviderId } from '@shared/types';
 import { HttpStatusError, transportRequest, transportStream } from './transport';
 import {
   isAuthFailure,
+  trimToUserTurn,
   type AICompletionResult,
   type AIMessageInput,
   type AIProvider,
   type AIStreamRequest,
   type TestConnectionResult,
 } from './types';
+
+/** OpenAI reasoning families: no temperature, and they think before the first token. */
+export const isReasoningModel = (model: string) => /^(o\d|gpt-([5-9]|\d{2}))/i.test(model);
 
 interface OpenAICompatConfig {
   id: ProviderId;
@@ -21,8 +25,7 @@ function toOpenAIMessages(systemPrompt: string, messages: AIMessageInput[]) {
   if (systemPrompt.trim()) {
     result.push({ role: 'system', content: systemPrompt });
   }
-  for (const m of messages) {
-    if (m.role === 'system') continue;
+  for (const m of trimToUserTurn(messages)) {
     if (m.attachments?.length) {
       const contentParts: Array<Record<string, unknown>> = [];
       if (m.content.trim()) {
@@ -85,21 +88,42 @@ export class OpenAICompatibleProvider implements AIProvider {
     return base.endsWith('/v1') ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
   }
 
+  /** OpenAI takes `max_completion_tokens` on every chat model; the others use `max_tokens`. */
+  private tokenLimit(limit: number): Record<string, number> {
+    return this.id === 'openai' ? { max_completion_tokens: limit } : { max_tokens: limit };
+  }
+
   async streamChat(req: AIStreamRequest): Promise<AICompletionResult> {
-    const isReasoningModel = /^(o1|o3|o4|gpt-5)\b/i.test(req.model);
+    const reasoning = isReasoningModel(req.model);
+    let messages = req.messages;
+    if (this.id === 'deepseek') {
+      // DeepSeek's API is text-only: say so plainly instead of failing with an API error
+      const last = messages[messages.length - 1];
+      if (last?.attachments?.some((a) => a.mimeType.startsWith('image/'))) {
+        throw new HttpStatusError(
+          0,
+          'DeepSeek cannot read images. Choose a provider with vision (Gemini, Claude, OpenAI, OpenRouter or a local vision model). / DeepSeek לא קורא תמונות. בחר ספק עם ראייה.'
+        );
+      }
+      messages = messages.map((m) =>
+        m.attachments?.length
+          ? { role: m.role, content: `${m.content}\n[An image was attached earlier]` }
+          : m
+      );
+    }
     const body: Record<string, unknown> = {
       model: req.model,
       stream: true,
-      messages: toOpenAIMessages(req.systemPrompt, req.messages),
+      messages: toOpenAIMessages(req.systemPrompt, messages),
     };
     if (this.id === 'openai' || this.id === 'openrouter' || this.id === 'deepseek') {
       body.stream_options = { include_usage: true };
     }
-    if (!isReasoningModel) {
+    if (!reasoning) {
       body.temperature = req.temperature ?? 0.4;
-      body.max_tokens = req.maxTokens ?? 4096;
+      Object.assign(body, this.tokenLimit(req.maxTokens ?? 8192));
     } else {
-      body.max_completion_tokens = req.maxTokens ?? 8192;
+      Object.assign(body, this.tokenLimit(req.maxTokens ?? 16000));
       if (req.thinkingLevel && req.thinkingLevel !== 'auto') {
         body.reasoning_effort = req.thinkingLevel === 'xhigh' ? 'high' : req.thinkingLevel;
       }
@@ -113,6 +137,7 @@ export class OpenAICompatibleProvider implements AIProvider {
     let fullText = '';
     let sseBuffer = '';
     let measuredUsage: AICompletionResult['usage'] | undefined;
+    let failure: HttpStatusError | null = null;
 
     await transportStream(
       {
@@ -121,6 +146,8 @@ export class OpenAICompatibleProvider implements AIProvider {
         headers: this.buildHeaders(),
         body: JSON.stringify(body),
         timeoutMs: req.timeoutMs,
+        // Reasoning and local models can stay silent for a long time before the next token
+        idleTimeoutMs: 120_000,
         signal: req.signal,
       },
       (chunk) => {
@@ -134,6 +161,12 @@ export class OpenAICompatibleProvider implements AIProvider {
           if (!payload || payload === '[DONE]') continue;
           try {
             const parsed = JSON.parse(payload);
+            if (parsed?.error) {
+              failure = new HttpStatusError(
+                Number(parsed.error.code) || 500,
+                parsed.error.message ?? 'Provider stream error'
+              );
+            }
             const delta: string | undefined = parsed?.choices?.[0]?.delta?.content;
             if (delta) {
               fullText += delta;
@@ -153,6 +186,8 @@ export class OpenAICompatibleProvider implements AIProvider {
         }
       }
     );
+
+    if (failure) throw failure;
 
     return { text: fullText, modelUsed: req.model, usage: measuredUsage };
   }
@@ -176,7 +211,7 @@ export class OpenAICompatibleProvider implements AIProvider {
           ]
         : prompt;
 
-    const isReasoningModel = /^(o1|o3|o4)\b/.test(model);
+    const reasoning = isReasoningModel(model);
     const body: Record<string, unknown> = {
       model,
       stream: false,
@@ -185,11 +220,11 @@ export class OpenAICompatibleProvider implements AIProvider {
         { role: 'user', content: userContent },
       ],
     };
-    if (isReasoningModel) {
-      body.max_completion_tokens = 260;
+    if (reasoning) {
+      Object.assign(body, this.tokenLimit(2000));
     } else {
       body.temperature = 0.1;
-      body.max_tokens = 220;
+      Object.assign(body, this.tokenLimit(220));
     }
     const res = await transportRequest({
       method: 'POST',
@@ -228,16 +263,12 @@ export class OpenAICompatibleProvider implements AIProvider {
         };
       }
 
-      const isReasoningModel = /^(o1|o3|o4)\b/.test(model);
       const probeBody: Record<string, unknown> = {
         model,
         messages: [{ role: 'user', content: 'Hi' }],
+        // Reasoning models spend tokens thinking and reject a tiny limit
+        ...this.tokenLimit(isReasoningModel(model) ? 1024 : 32),
       };
-      if (isReasoningModel) {
-        probeBody.max_completion_tokens = 32;
-      } else {
-        probeBody.max_tokens = 32;
-      }
 
       const res = await transportRequest({
         method: 'POST',

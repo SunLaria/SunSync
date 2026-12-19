@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 import type {
   AppRuntimeInfo,
   AttachmentRecord,
@@ -27,6 +27,7 @@ export interface ProxyRequestPayload {
   body?: string;
   googleOAuthClientId?: string;
   timeoutMs?: number;
+  idleTimeoutMs?: number;
 }
 
 export interface ProxySimpleResponse {
@@ -47,7 +48,7 @@ export const tauriApi = {
   getRuntimeInfo: (): Promise<AppRuntimeInfo> =>
     isTauriRuntime()
       ? invoke('get_app_runtime_info')
-      : Promise.resolve({ isPortable: false, dataDir: 'browser-preview', version: '1.0.0' }),
+      : Promise.resolve({ isPortable: false, dataDir: 'browser-preview', version: '1.1.0' }),
 
   // Window control
   showMainPanel: (stealFocus?: boolean) =>
@@ -55,8 +56,9 @@ export const tauriApi = {
       ? invoke<void>('show_main_panel', { stealFocus: stealFocus ?? true })
       : Promise.resolve(),
   hideMainPanel: () => (isTauriRuntime() ? invoke<void>('hide_main_panel') : Promise.resolve()),
-  activateMainPanelForInput: () =>
-    isTauriRuntime() ? invoke<void>('activate_main_panel_for_input') : Promise.resolve(),
+  /** `auto` = programmatic focus, which must never pull focus from a fullscreen app. */
+  activateMainPanelForInput: (auto = false) =>
+    isTauriRuntime() ? invoke<void>('activate_main_panel_for_input', { auto }) : Promise.resolve(),
   returnToFullscreenHud: () =>
     isTauriRuntime() ? invoke<void>('return_to_fullscreen_hud') : Promise.resolve(),
   getKeyboardLanguage: (): Promise<{ code: string; label: string }> =>
@@ -77,6 +79,39 @@ export const tauriApi = {
     isTauriRuntime() ? invoke<void>('set_panel_dock_position', { dock }) : Promise.resolve(),
   startResizeWindow: (direction: 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw') =>
     isTauriRuntime() ? invoke<void>('start_resize_window', { direction }) : Promise.resolve(),
+  openImageViewer: (params: {
+    src: string;
+    title?: string;
+    theme?: 'dark' | 'light';
+    dock?: 'left' | 'center' | 'right';
+    /** Markdown to preview as a document instead of a picture. */
+    document?: string;
+  }) =>
+    isTauriRuntime()
+      ? invoke<void>('open_image_viewer', {
+          src: params.src,
+          title: params.title ?? null,
+          theme: params.theme ?? 'dark',
+          dock: params.dock ?? 'left',
+          document: params.document ?? null,
+        })
+      : Promise.resolve(),
+  closeImageViewer: () =>
+    isTauriRuntime() ? invoke<void>('close_image_viewer') : Promise.resolve(),
+
+  /** Brings the touched floating window (chat or pinned image) to the front. */
+  raisePanel: () => (isTauriRuntime() ? invoke<void>('raise_panel') : Promise.resolve()),
+
+  // Saving, clipboard & documents
+  saveFile: (dataBase64: string, suggestedName: string) =>
+    isTauriRuntime()
+      ? invoke<string | null>('save_file_with_dialog', { dataBase64, suggestedName })
+      : Promise.resolve(null),
+  copyImageToClipboard: (pngBase64: string) => invoke<void>('copy_image_to_clipboard', { pngBase64 }),
+  exportPdf: (markdown: string, title: string, rtl: boolean) =>
+    invoke<string | null>('export_pdf', { markdown, title, rtl }),
+  emit: (event: string, payload?: unknown) =>
+    isTauriRuntime() ? emit(event, payload) : Promise.resolve(),
 
   // Screen capture
   startRegionCapture: (freeze?: boolean) =>

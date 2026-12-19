@@ -92,6 +92,10 @@ interface AppStoreState {
   messages: MessageRecord[];
   pendingAttachments: AttachmentRecord[];
   focusInputTrigger: number;
+  /** Bumped to tell the composer to discard its unsent draft. */
+  composerResetSignal: number;
+  /** Saved data could not be read; nothing may be written until it loads. */
+  loadFailed: boolean;
 
   // Streaming state
   isStreaming: boolean;
@@ -159,10 +163,34 @@ const MODEL_ACCESS_KEY = 'model_access_v1';
 const DIAGRAM_CAPABILITY_SUFFIX =
   '\n\n[UI VISUALIZATION CAPABILITY] This app natively renders ```svg and ```mermaid code blocks as crisp interactive vector graphics. NEVER draw ASCII art (no | / \\ --- text drawings). Whenever the user asks for a graph of a function/equation, coordinate plot, geometry, circuit, or illustration — output a clean, well-labeled ```svg block (with viewBox, axes, labels, and clear colors legible on dark backgrounds). Whenever the user asks for a flowchart, tree, algorithm diagram, sequence, class, or state diagram — output a valid ```mermaid block.';
 
+const PDF_CAPABILITY_SUFFIX =
+  '\n\n[PDF CAPABILITY] This app can turn your answer into a real downloadable PDF file. ONLY when the user explicitly asks for a PDF (or a file to download): reply with one very short line in the user\'s language (e.g. "קח 📄" / "Here you go 📄"), then the complete document as Markdown inside a fence of FOUR backticks tagged pdf (````pdf ... ````). Start the document with a "# Title" heading. Never say you cannot create or send files, and do not repeat the document outside the fence.';
+
 function buildEffectiveSystemPrompt(basePrompt: string, diagramPromptEnabled: boolean): string {
-  const trimmed = (basePrompt || '').trim();
-  if (!diagramPromptEnabled || trimmed.includes('[UI VISUALIZATION CAPABILITY]')) return trimmed;
-  return `${trimmed}${DIAGRAM_CAPABILITY_SUFFIX}`;
+  let prompt = (basePrompt || '').trim();
+  if (diagramPromptEnabled && !prompt.includes('[UI VISUALIZATION CAPABILITY]')) {
+    prompt += DIAGRAM_CAPABILITY_SUFFIX;
+  }
+  return prompt + PDF_CAPABILITY_SUFFIX;
+}
+
+/** Explains why a paid request is blocked by the monthly hard cap, or null when it may run. */
+async function budgetBlockMessage(settings: AppSettings, model: string): Promise<string | null> {
+  if (
+    !settings.budgetCapEnabled ||
+    !settings.budgetHardStop ||
+    settings.monthlyBudgetUsd <= 0 ||
+    isFreeOrLocalModel(settings.activeProvider, model)
+  ) {
+    return null;
+  }
+  const budget = evaluateBudgetStatus(summarizeUsage(await loadUsageEntries()), settings);
+  if (!budget.shouldBlock) return null;
+  const spent = budget.spentUsd.toFixed(2);
+  const cap = budget.capUsd.toFixed(2);
+  return settings.language === 'he'
+    ? `⚠️ הגעת לתקרת ההוצאה החודשית שהגדרת ($${spent} מתוך $${cap}). הבקשה נחסמה מקומית להגנה על התקציב — ניתן לעדכן או לאפס את התקרה בהגדרות ← ספקי AI.`
+    : `⚠️ Monthly spending cap reached ($${spent} of $${cap}). Request blocked locally to protect your budget — adjust or reset the cap in Settings → AI Providers.`;
 }
 
 interface StoredModelAccess {
@@ -172,7 +200,7 @@ interface StoredModelAccess {
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
-  runtimeInfo: { isPortable: false, dataDir: '', version: '1.0.0' },
+  runtimeInfo: { isPortable: false, dataDir: '', version: '1.1.0' },
   settings: DEFAULT_SETTINGS,
   dynamicModels: {},
   configuredProviders: [],
@@ -204,6 +232,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   messages: [],
   pendingAttachments: [],
   focusInputTrigger: 0,
+  composerResetSignal: 0,
+  loadFailed: false,
 
   isStreaming: false,
   streamingMessageId: null,
@@ -213,6 +243,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   abortController: null,
 
   init: async () => {
+    set({ loadFailed: false });
+    // A transient failure must never look like a fresh install, so retry before giving up
+    const retry = async <T,>(read: () => Promise<T>): Promise<T> => {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await read();
+        } catch (e) {
+          if (attempt >= 4) throw e;
+          await new Promise((r) => window.setTimeout(r, attempt * 400));
+        }
+      }
+    };
     try {
       const [
         rawSettings,
@@ -223,13 +265,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         companionStatus,
         conversations,
       ] = await Promise.all([
-        tauriApi.dbGetSetting(SETTINGS_KEY),
-        tauriApi.dbGetSetting(CACHED_MODELS_KEY),
-        tauriApi.dbGetSetting(MODEL_ACCESS_KEY),
-        tauriApi.getRuntimeInfo(),
-        tauriApi.googleOAuthStatus(),
-        tauriApi.companionGetStatus(),
-        tauriApi.dbListConversations(100),
+        retry(() => tauriApi.dbGetSetting(SETTINGS_KEY)),
+        tauriApi.dbGetSetting(CACHED_MODELS_KEY).catch(() => null),
+        tauriApi.dbGetSetting(MODEL_ACCESS_KEY).catch(() => null),
+        tauriApi.getRuntimeInfo().catch(() => get().runtimeInfo),
+        tauriApi.googleOAuthStatus().catch(() => get().googleAuth),
+        tauriApi.companionGetStatus().catch(() => get().companionStatus),
+        retry(() => tauriApi.dbListConversations(100)),
       ]);
 
       let mergedSettings: AppSettings = { ...DEFAULT_SETTINGS };
@@ -319,7 +361,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         .catch(() => {});
     } catch (e) {
       console.error('Init failed:', e);
-      set({ initialized: true });
+      set({ loadFailed: true });
     }
   },
 
@@ -417,6 +459,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   updateSettings: async (patch) => {
+    // Until saved settings are loaded, writing would overwrite them with defaults
+    if (!get().initialized) return;
     const prev = get().settings;
     const next: AppSettings = { ...prev, ...patch };
 
@@ -671,6 +715,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       return;
     }
 
+    // A quick action replaces whatever was half-typed
+    set((s) => ({ composerResetSignal: s.composerResetSignal + 1 }));
+
     if (evt.openPcPanel) {
       set((s) => ({ focusInputTrigger: s.focusInputTrigger + 1 }));
     }
@@ -693,38 +740,24 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const provider = createAIProvider(settings.activeProvider, settings);
     const model = settings.activeModel;
 
-    // Enforce local monthly spending cap (Hard Stop) before calling paid cloud APIs
-    if (
-      settings.budgetCapEnabled &&
-      settings.budgetHardStop &&
-      settings.monthlyBudgetUsd > 0 &&
-      !isFreeOrLocalModel(settings.activeProvider, model)
-    ) {
-      const entries = await loadUsageEntries();
-      const summary = summarizeUsage(entries);
-      const budget = evaluateBudgetStatus(summary, settings);
-      if (budget.shouldBlock) {
-        const capMsg =
-          settings.language === 'he'
-            ? `⚠️ הגעת לתקרת ההוצאה החודשית שהגדרת ($${budget.spentUsd.toFixed(2)} מתוך $${budget.capUsd.toFixed(2)}). הבקשה נחסמה מקומית להגנה על התקציב — ניתן לעדכן או לאפס את התקרה בהגדרות ← ספקי AI.`
-            : `⚠️ Monthly spending cap reached ($${budget.spentUsd.toFixed(2)} of $${budget.capUsd.toFixed(2)}). Request blocked locally to protect your budget — adjust or reset the cap in Settings → AI Providers.`;
-        set((s) => ({
-          streamError: capMsg,
-          fallbackNotice: capMsg,
-          messages: [
-            ...s.messages,
-            {
-              id: `cap-${Date.now()}`,
-              conversationId: s.activeConversationId ?? 'pending',
-              role: 'assistant',
-              content: capMsg,
-              attachments: [],
-              createdAt: Date.now(),
-            },
-          ],
-        }));
-        return;
-      }
+    const capMsg = await budgetBlockMessage(settings, model);
+    if (capMsg) {
+      set((s) => ({
+        streamError: capMsg,
+        fallbackNotice: capMsg,
+        messages: [
+          ...s.messages,
+          {
+            id: `cap-${Date.now()}`,
+            conversationId: s.activeConversationId ?? 'pending',
+            role: 'assistant',
+            content: capMsg,
+            attachments: [],
+            createdAt: Date.now(),
+          },
+        ],
+      }));
+      return;
     }
 
     const displayContent = trimmed || (settings.language === 'en' ? 'Explain the attached image.' : 'הסבר את התמונה המצורפת.');
@@ -1141,6 +1174,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const { settings } = get();
     const model = settings.activeModel;
     const contextMessages = state.messages.slice(0, idx).slice(-13);
+
+    // Keep the existing answer on screen when the cap forbids generating a new one
+    const capMsg = await budgetBlockMessage(settings, model);
+    if (capMsg) {
+      set({ streamError: capMsg, fallbackNotice: capMsg });
+      return;
+    }
     const abortController = new AbortController();
 
     set((s) => ({

@@ -2,6 +2,7 @@ import type { AttachmentRecord, ProviderId } from '@shared/types';
 import { HttpStatusError, transportRequest, transportStream } from './transport';
 import {
   isAuthFailure,
+  trimToUserTurn,
   type AICompletionResult,
   type AIMessageInput,
   type AIProvider,
@@ -89,8 +90,7 @@ interface GeminiPart {
 }
 
 function toGeminiContents(messages: AIMessageInput[]) {
-  return messages
-    .filter((m) => m.role !== 'system')
+  return trimToUserTurn(messages)
     .map((m) => {
       const parts: GeminiPart[] = [];
       if (m.attachments?.length) {
@@ -197,6 +197,7 @@ export class GeminiProvider implements AIProvider {
         body: JSON.stringify(payload),
         googleOAuthClientId: this.googleClientId,
         timeoutMs: req.timeoutMs,
+        idleTimeoutMs: 120_000,
         signal: req.signal,
       },
       (chunk) => {

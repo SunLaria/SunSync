@@ -29,6 +29,8 @@ flowchart LR
     PEN -->|"CLI / Single-Instance IPC"| CMD
     UI -->|"Tauri IPC (main.json capability)"| CMD
     OV -->|"Tauri IPC (overlay.json capability)"| CMD
+    VIEW["Pinned Image Window"] -->|"Tauri IPC (viewer.json capability)"| CMD
+    PRINT["Hidden PDF Render Window"] -->|"Tauri IPC (print.json capability)"| CMD
     CMD --> WIN
     CMD --> CAP
     CMD --> PROXY

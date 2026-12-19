@@ -16,7 +16,7 @@ use crate::oauth::{self, GoogleAuthStatus};
 use crate::pen_utils::{self, PenHardwareInfo, PenSetupResult};
 use crate::secrets;
 use crate::state::{AppState, CompanionBroadcastEvent};
-use crate::window_utils;
+use crate::{viewer, window_utils};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,11 +53,21 @@ pub fn get_app_runtime_info(state: State<'_, AppState>) -> AppRuntimeInfo {
 
 #[tauri::command]
 pub fn show_main_panel(app: AppHandle, steal_focus: Option<bool>) -> Result<(), String> {
+    show_panel(app, steal_focus.unwrap_or(true), false)
+}
+
+/// Shows the chat (and the pinned image viewer, if open). Unless `explicit_typing` is set,
+/// keyboard focus is never taken away from a fullscreen app, so the Taskbar stays hidden.
+fn show_panel(app: AppHandle, steal_focus: bool, explicit_typing: bool) -> Result<(), String> {
     let app_clone = app.clone();
-    let allow_steal = steal_focus.unwrap_or(true);
     let _ = app.run_on_main_thread(move || {
+        let allow_steal =
+            steal_focus && (explicit_typing || !window_utils::is_external_fullscreen_active());
+        // Restore the pinned image windows alongside the chat
+        viewer::show_all(&app_clone);
         if let Some(win) = app_clone.get_webview_window("main") {
             window_utils::force_show_above_fullscreen(&win, allow_steal);
+            viewer::keep_order(&app_clone);
             let _ = app_clone.emit("panel-animate-open", ());
         }
     });
@@ -68,6 +78,7 @@ pub fn show_main_panel(app: AppHandle, steal_focus: Option<bool>) -> Result<(), 
 pub fn hide_main_panel(app: AppHandle) -> Result<(), String> {
     let app_clone = app.clone();
     let _ = app.run_on_main_thread(move || {
+        viewer::hide_all(&app_clone);
         if let Some(win) = app_clone.get_webview_window("main") {
             window_utils::hide_main_panel_cleanly(&win);
         }
@@ -76,9 +87,13 @@ pub fn hide_main_panel(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn activate_main_panel_for_input(app: AppHandle) -> Result<(), String> {
+pub fn activate_main_panel_for_input(app: AppHandle, auto: Option<bool>) -> Result<(), String> {
     let app_clone = app.clone();
     let _ = app.run_on_main_thread(move || {
+        // Automatic composer focus must not pull focus away from fullscreen video
+        if auto.unwrap_or(false) && window_utils::is_external_fullscreen_active() {
+            return;
+        }
         if let Some(win) = app_clone.get_webview_window("main") {
             window_utils::activate_main_panel_for_input(&win);
         }
@@ -92,6 +107,7 @@ pub fn return_to_fullscreen_hud(app: AppHandle) -> Result<(), String> {
     let _ = app.run_on_main_thread(move || {
         if let Some(win) = app_clone.get_webview_window("main") {
             window_utils::return_to_fullscreen_hud_if_needed(&win);
+            viewer::keep_order(&app_clone);
         }
     });
     Ok(())
@@ -139,6 +155,7 @@ pub async fn start_windows_voice_typing(app: AppHandle) -> Result<(), String> {
 pub fn minimize_main_panel(app: AppHandle) -> Result<(), String> {
     let app_clone = app.clone();
     let _ = app.run_on_main_thread(move || {
+        viewer::hide_all(&app_clone);
         if let Some(win) = app_clone.get_webview_window("main") {
             window_utils::minimize_main_panel_smart(&win);
         }
@@ -164,6 +181,7 @@ pub fn set_exclude_from_capture(app: AppHandle, exclude: bool) -> Result<(), Str
     if let Some(win) = app.get_webview_window("main") {
         window_utils::set_exclude_from_capture(&win, exclude)?;
     }
+    viewer::set_exclude_from_capture(&app, exclude);
     Ok(())
 }
 
@@ -266,6 +284,8 @@ pub async fn start_region_capture(
                 window_utils::hide_main_panel_cleanly(&main_win);
             }
         }
+        had_visible |= viewer::any_visible(&app_hide);
+        viewer::hide_all(&app_hide);
         let _ = hide_tx.send(had_visible);
     });
     let had_visible_window = hide_rx.await.unwrap_or(false);
@@ -419,6 +439,8 @@ pub async fn capture_full_virtual_screen(
                 window_utils::hide_main_panel_cleanly(&main_win);
             }
         }
+        had_visible |= viewer::any_visible(&app_hide);
+        viewer::hide_all(&app_hide);
         let _ = hide_tx.send(had_visible);
     });
     let had_visible = hide_rx.await.unwrap_or(false);
@@ -543,7 +565,8 @@ pub async fn complete_region_capture(
 
     if open_pc_panel || custom_mode {
         // Focus chat input immediately after capture (both custom question and quick action)
-        show_main_panel(app.clone(), Some(true))?;
+        // "Custom question" means the user wants to type now; quick actions stay polite
+        show_panel(app.clone(), true, custom_mode)?;
     }
 
     Ok(())
@@ -743,6 +766,10 @@ pub fn db_get_setting(state: State<'_, AppState>, key: String) -> Result<Option<
 
 #[tauri::command]
 pub fn db_set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+    if state.db.would_reset_completed_settings(&key, &value) {
+        diagnostics::record("warn", "settings", "refused to overwrite configured settings with defaults");
+        return Err("Refusing to overwrite your saved settings with first-run defaults".to_string());
+    }
     state.db.set_setting(&key, &value)
 }
 

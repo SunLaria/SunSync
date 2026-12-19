@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, CheckCircle2, Download, FileJson, ShieldCheck } from 'lucide-react';
+import { textToBase64 } from '@shared/imageActions';
 import { tauriApi } from '@/lib/tauri';
 import { loadUsageEntries, summarizeUsage, type UsageSummary } from '@/services/ai/usageTracker';
 
@@ -7,16 +8,9 @@ interface DiagnosticsAndUsageCardProps {
   isHe: boolean;
 }
 
-function downloadJsonFile(filename: string, content: string) {
-  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+/** Asks where to save; resolves to false when the user cancels. */
+async function saveJsonFile(filename: string, content: string): Promise<boolean> {
+  return Boolean(await tauriApi.saveFile(textToBase64(content), filename));
 }
 
 export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = ({ isHe }) => {
@@ -37,10 +31,11 @@ export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = (
   const handleExportDiagnostics = async () => {
     try {
       const diag = await tauriApi.diagnosticsExport();
-      downloadJsonFile(
+      const saved = await saveJsonFile(
         `sunsync-diagnostics-${new Date().toISOString().slice(0, 10)}.json`,
         JSON.stringify(diag, null, 2)
       );
+      if (!saved) return;
       setExportMsg(
         isHe
           ? 'קובץ האבחון יוצא (ללא מפתחות, טוקנים, צילומי מסך או תוכן שיחות).'
@@ -55,10 +50,11 @@ export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = (
   const handleExportConversations = async () => {
     try {
       const json = await tauriApi.dbExportConversations();
-      downloadJsonFile(
+      const saved = await saveJsonFile(
         `sunsync-chats-backup-${new Date().toISOString().slice(0, 10)}.json`,
         json
       );
+      if (!saved) return;
       setExportMsg(
         isHe ? 'גיבוי כל השיחות יוצא בהצלחה לקובץ JSON.' : 'Conversation backup exported to JSON.'
       );

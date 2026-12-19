@@ -300,6 +300,10 @@ export async function streamWithPriorityFallback(
   }
 ): Promise<AICompletionResult> {
   const provider = createAIProvider(providerId, settings);
+  // A local model may need a minute to load; switching to another one would only reload again
+  if (PROVIDER_CATALOG[providerId].isLocal) {
+    return provider.streamChat({ ...req, timeoutMs: 180_000 });
+  }
   const models = getEffectiveModels(providerId, dynamicModels);
   const verifiedSet = new Set(opts?.verifiedModels ?? []);
   const unavailableSet = new Set(opts?.unavailableModels ?? []);

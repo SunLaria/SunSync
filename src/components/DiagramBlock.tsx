@@ -1,7 +1,9 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Check, Code2, Copy, Download, Eye, Maximize2 } from 'lucide-react';
+import { Check, Code2, Copy, Download, Eye, Image as ImageIcon, Maximize2, PictureInPicture2 } from 'lucide-react';
 import { copyTextToClipboard } from '@shared/clipboard';
-import { downloadSvgFile, sanitizeSvg, svgToDataUrl } from '@shared/diagramUtils';
+import { sanitizeSvg, svgToDataUrl } from '@shared/diagramUtils';
+import { copyImageDataUrlToClipboard, saveImageDataUrl } from '@shared/imageActions';
+import { tauriApi } from '@/lib/tauri';
 import { useAppStore } from '@/store/useAppStore';
 
 let mermaidPromise: Promise<typeof import('mermaid')> | null = null;
@@ -15,10 +17,12 @@ interface DiagramBlockProps {
 export const DiagramBlock: React.FC<DiagramBlockProps> = ({ kind, code }) => {
   const isHe = useAppStore((s) => s.settings.language === 'he');
   const theme = useAppStore((s) => s.settings.theme);
+  const panelDock = useAppStore((s) => s.settings.panelDock);
   const setLightboxImage = useAppStore((s) => s.setLightboxImage);
 
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedImg, setCopiedImg] = useState(false);
   const [renderedSvg, setRenderedSvg] = useState<string | null>(() =>
     kind === 'svg' ? sanitizeSvg(code) : null
   );
@@ -47,6 +51,9 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = ({ kind, code }) => {
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: 'strict',
+          // Plain SVG text: HTML labels live in <foreignObject>, which the sanitizer strips
+          htmlLabels: false,
+          flowchart: { htmlLabels: false },
           theme: theme === 'dark' ? 'dark' : 'default',
           fontFamily: 'Inter, Heebo, Segoe UI, system-ui, sans-serif',
         });
@@ -78,11 +85,31 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = ({ kind, code }) => {
   };
 
   const handleDownload = () => {
-    if (renderedSvg) downloadSvgFile(renderedSvg, `sunsync-${kind}-diagram.svg`);
+    if (renderedSvg) void saveImageDataUrl(svgToDataUrl(renderedSvg), `sunsync-${kind}-diagram.svg`);
   };
 
   const handleZoom = () => {
     if (renderedSvg) setLightboxImage(svgToDataUrl(renderedSvg));
+  };
+
+  const handleCopyImage = async () => {
+    if (!renderedSvg) return;
+    if (await copyImageDataUrlToClipboard(svgToDataUrl(renderedSvg))) {
+      setCopiedImg(true);
+      window.setTimeout(() => setCopiedImg(false), 1600);
+    }
+  };
+
+  const handlePopOut = () => {
+    if (!renderedSvg) return;
+    tauriApi
+      .openImageViewer({
+        src: svgToDataUrl(renderedSvg),
+        title: kind === 'mermaid' ? 'Mermaid Diagram' : 'SVG Diagram',
+        theme,
+        dock: panelDock,
+      })
+      .catch(() => {});
   };
 
   return (
@@ -95,6 +122,26 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = ({ kind, code }) => {
         <div className="flex items-center gap-1">
           {renderedSvg && (
             <>
+              <button
+                type="button"
+                onClick={handlePopOut}
+                className="inline-flex items-center rounded-md px-1.5 py-0.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                title={isHe ? 'פתח בחלונית צפה ליד הצ׳אט' : 'Pop out beside chat'}
+              >
+                <PictureInPicture2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyImage}
+                className="inline-flex items-center rounded-md px-1.5 py-0.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                title={isHe ? 'העתק כתמונה (PNG)' : 'Copy as image (PNG)'}
+              >
+                {copiedImg ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-400" />
+                ) : (
+                  <ImageIcon className="h-3.5 w-3.5" />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={handleZoom}

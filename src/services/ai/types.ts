@@ -6,6 +6,18 @@ export interface AIMessageInput {
   attachments?: AttachmentRecord[];
 }
 
+/**
+ * Providers require a conversation that starts with the user and has no empty turns
+ * (a cancelled answer or a trimmed history window can produce both).
+ */
+export function trimToUserTurn(messages: AIMessageInput[]): AIMessageInput[] {
+  const usable = messages.filter(
+    (m) => m.role !== 'system' && (m.content.trim() || m.attachments?.length)
+  );
+  const start = usable.findIndex((m) => m.role === 'user');
+  return start < 0 ? [] : usable.slice(start);
+}
+
 export interface AIStreamRequest {
   model: string;
   systemPrompt: string;
@@ -106,7 +118,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
   },
   openai: {
     id: 'openai',
-    name: 'OpenAI (GPT-4o / o3-mini)',
+    name: 'OpenAI',
     shortName: 'OpenAI',
     secretKey: 'openai_api_key',
     requiresKey: true,
@@ -124,12 +136,12 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
     shortName: 'Claude',
     secretKey: 'anthropic_api_key',
     requiresKey: true,
-    defaultModel: 'claude-3-7-sonnet-latest',
+    defaultModel: 'claude-opus-5-5',
     helpUrl: 'https://console.anthropic.com/settings/keys',
     models: [
-      { id: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet', supportsVision: true, badge: '#1 הכי חזק' },
-      { id: 'claude-3-5-sonnet-latest', label: 'Claude 3.5 Sonnet', supportsVision: true, badge: '#2 מאוזן' },
-      { id: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku', supportsVision: true, badge: '#3 מהיר' },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', supportsVision: true, badge: '#1 הכי חזק' },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', supportsVision: true, badge: '#2 מאוזן' },
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', supportsVision: true, badge: '#3 מהיר' },
     ],
   },
   openrouter: {
@@ -146,7 +158,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
       { id: 'qwen/qwen2.5-vl-72b-instruct:free', label: 'Qwen 2.5 VL 72B (Free)', supportsVision: true, badge: 'חינם' },
       { id: 'meta-llama/llama-4-maverick:free', label: 'Llama 4 Maverick (Free)', supportsVision: true, badge: 'חינם' },
       { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash (OR)', supportsVision: true, badge: 'מהיר' },
-      { id: 'anthropic/claude-3.7-sonnet', label: 'Claude 3.7 Sonnet (OR)', supportsVision: true, badge: 'Pro' },
+      { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5 (OR)', supportsVision: true, badge: 'Pro' },
       { id: 'openai/gpt-4o', label: 'GPT-4o (OR)', supportsVision: true, badge: 'Pro' },
       { id: 'deepseek/deepseek-r1', label: 'DeepSeek R1 (OR)', supportsVision: false, badge: 'חשיבה' },
     ],
@@ -240,7 +252,7 @@ export function modelSupportsThinking(providerId: ProviderId, modelId: string): 
     return /^(o1|o3|o4|gpt-5)\b/.test(m);
   }
   if (providerId === 'anthropic') {
-    return /claude-(3[.-]7|4|sonnet-4|opus-4|haiku-4)/.test(m);
+    return /claude-(3[.-]7|(opus|sonnet|haiku|fable|mythos)-[45])/.test(m);
   }
   if (providerId === 'deepseek') {
     return m.includes('reasoner') || m.includes('r1') || m.includes('r2');
@@ -249,7 +261,7 @@ export function modelSupportsThinking(providerId: ProviderId, modelId: string): 
     return (
       /gemini-(2\.5|3|4|5)/.test(m) ||
       /\/(o1|o3|o4|gpt-5)\b/.test(m) ||
-      /claude-(3[.-]7|4|sonnet-4|opus-4)/.test(m) ||
+      /claude-(3[.-]7|(opus|sonnet|haiku|fable)-[45])/.test(m) ||
       m.includes('deepseek-r1') ||
       m.includes('reasoner')
     );

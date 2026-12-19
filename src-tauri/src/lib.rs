@@ -5,10 +5,12 @@ mod companion_server;
 mod constants;
 mod db;
 mod diagnostics;
+mod export;
 mod oauth;
 mod pen_utils;
 mod secrets;
 mod state;
+mod viewer;
 mod window_utils;
 
 use std::collections::HashMap;
@@ -49,7 +51,7 @@ fn resolve_companion_dist_dir(app: &tauri::App) -> PathBuf {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // Second launch detected — check if triggered by SunSyncCapture.exe, SunSyncOpen.exe (Pen), or normal app launch
             if args.iter().any(|a| a == "--capture") {
@@ -131,6 +133,25 @@ pub fn run() {
 
             diagnostics::record("info", "startup", "SunSync initialized cleanly");
             app.manage(app_state);
+            app.manage(export::PdfState::default());
+            app.manage(viewer::Viewers::default());
+
+            // Keep a rolling backup of chats & settings, off the startup path
+            let db_backup = database.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut delay = std::time::Duration::from_secs(8);
+                loop {
+                    tokio::time::sleep(delay).await;
+                    delay = std::time::Duration::from_secs(constants::DB_BACKUP_INTERVAL_SECS);
+                    let db = db_backup.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        if let Err(e) = db.backup() {
+                            diagnostics::record("warn", "database", e);
+                        }
+                    })
+                    .await;
+                }
+            });
 
             // Position the main floating assistant panel: restore user's saved position/size if safely on-screen,
             // otherwise dock cleanly on the primary display
@@ -186,7 +207,7 @@ pub fn run() {
                 main_win.on_window_event(move |event| match event {
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
-                        window_utils::hide_main_panel_cleanly(&win_clone);
+                        let _ = commands::hide_main_panel(win_clone.app_handle().clone());
                     }
                     WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                         if let Some(bounds) = window_utils::read_current_window_bounds(&win_clone) {
@@ -220,6 +241,12 @@ pub fn run() {
                 window_utils::install_fullscreen_overlay_subclass(&overlay, true);
                 let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
                 let _ = overlay.hide();
+            }
+
+            for label in ["main", "overlay"] {
+                if let Some(win) = app.get_webview_window(label) {
+                    export::attach_webview_recovery(&win);
+                }
             }
 
             // Register default global capture hotkey (Ctrl+Shift+` or saved hotkey)
@@ -394,6 +421,11 @@ pub fn run() {
             commands::minimize_main_panel,
             commands::toggle_main_panel,
             commands::set_exclude_from_capture,
+            viewer::open_image_viewer,
+            viewer::viewer_ready,
+            viewer::close_image_viewer,
+            viewer::start_resize_viewer,
+            viewer::raise_panel,
             commands::set_panel_dock_position,
             commands::reset_main_panel_bounds,
             commands::start_resize_window,
@@ -442,7 +474,24 @@ pub fn run() {
             commands::setup_windows_pen_capture,
             commands::open_windows_pen_settings,
             commands::reveal_capture_helper,
+            export::save_file_with_dialog,
+            export::copy_image_to_clipboard,
+            export::export_pdf,
+            export::get_print_job,
+            export::print_job_ready,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running SunSync");
+
+    app.run(|handle, event| {
+        // Fold the write-ahead log into the database file on a clean quit
+        if let tauri::RunEvent::Exit = event {
+            if let Some(state) = handle.try_state::<AppState>() {
+                if let Err(e) = state.db.backup() {
+                    diagnostics::record("warn", "database", e);
+                }
+                state.db.checkpoint();
+            }
+        }
+    });
 }

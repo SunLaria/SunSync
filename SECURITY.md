@@ -47,6 +47,9 @@ We aim to acknowledge reports within 72 hours and provide a remediation timeline
 - Window capabilities are split into least-privilege files:
   - `src-tauri/capabilities/main.json` (`main` window)
   - `src-tauri/capabilities/overlay.json` (`capture-overlay` window — no autostart, no external opener)
+  - `src-tauri/capabilities/viewer.json` (pinned image window — events, drag and resize only)
+  - `src-tauri/capabilities/print.json` (hidden, short-lived PDF render window)
+- Files are written only to a path the user picks in the Windows **Save As** dialog.
 - External links opened via `openUrl` are validated through `isSafeExternalUrl()` (`https:` / `http:` / `ms-settings:` allowlist).
 
 ### 4. Portable Mode Credential Behavior

@@ -15,7 +15,9 @@
 
 <br />
 
-<img src="docs/images/preview-youtube-overlay.png" alt="SunSync floating glass HUD seamlessly above a fullscreen YouTube video without waking the Windows Taskbar" width="92%" />
+<img src="docs/media/sunsync-demo.gif" alt="SunSync demo: capture a lecture slide, get an explanation, pin windows, ask for a PDF and fix a code bug" width="92%" />
+
+**Capture → answer → pin → PDF, without leaving what you are doing.** [Watch the full-quality video](docs/media/sunsync-demo.mp4)
 
 </div>
 
@@ -32,27 +34,43 @@ Whether you're watching a **fullscreen YouTube tutorial**, debugging code in **V
 
 ---
 
-### 📸 Real Live App Previews — Works Everywhere on Windows
+### 📸 See It in Action
 
-#### 1. Code & IDE Debugging (VS Code, JetBrains, Terminals & Docs)
-Capture any code snippet, stack trace, or diagram directly inside your editor — SunSync explains bugs, complexity, and fixes in a translucent HUD floating right alongside your work.
+Screenshots of the running app over demo pages (the answers shown are sample content).
+
+#### 1. Capture anything with one hotkey
+Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>&#96;</kbd> (or your **Windows Pen button**), drag over any part of the screen and pick **Copy**, **Save**, or an AI quick action.
 
 <div align="center">
-  <img src="docs/images/preview-vscode-overlay.png" alt="SunSync floating HUD debugging a Python binary search bug directly over VS Code" width="90%" />
+  <img src="docs/images/demo-capture.png" alt="Region selection over a lecture slide with the quick action menu" width="92%" />
 </div>
 
-#### 2. Instant Region Capture, Copy/Save & Cursor-Anchored Quick Menu
-Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>&#96;</kbd> (or click your **Windows Pen button**) from **anywhere on Windows**, drag across any monitor, and tap **Copy** (lossless clipboard for OneNote/Word/WhatsApp), **Save** (PNG/JPG), or an AI quick action — or configure a **Default Action** to fire automatically on release.
+#### 2. Get the answer beside what you are reading
+Formulas, diagrams and code render right in the floating chat, with one-tap follow-ups.
 
 <div align="center">
-  <img src="docs/images/preview-region-capture.png" alt="SunSync region selection and cursor-anchored quick menu with Copy and Save buttons" width="90%" />
+  <img src="docs/images/demo-answer.png" alt="Chat explaining binary search with a formula and a flow diagram next to the slide" width="92%" />
 </div>
 
-#### 3. Great for Live Zoom / Teams Lectures & Academic PDFs Too
-Need a quick explanation during a fast-paced university lecture without losing the slide? SunSync stays cleanly excluded from screen sharing (`WDA_EXCLUDEFROMCAPTURE`) and organizes every capture automatically into collapsible subject folders.
+#### 3. Pin captures and diagrams
+Keep up to six of them open, each where you put it, and they hide and show together with the chat.
 
 <div align="center">
-  <img src="docs/images/preview-zoom-overlay.png" alt="SunSync floating glass overlay over a live university Zoom Probability lecture" width="90%" />
+  <img src="docs/images/demo-pinned.png" alt="Two pinned windows, a captured slide and a diagram, beside the chat" width="92%" />
+</div>
+
+#### 4. Ask for a PDF
+Peek at it in its own window beside the chat, then save it wherever you like.
+
+<div align="center">
+  <img src="docs/images/demo-pdf.png" alt="PDF summary card in the chat with the document previewed in a floating window" width="92%" />
+</div>
+
+#### 5. Debug code without switching windows
+Capture the editor and ask in your own words.
+
+<div align="center">
+  <img src="docs/images/demo-code.png" alt="SunSync pointing out an off-by-one bug over a code editor" width="92%" />
 </div>
 
 #### 4. Dark & Light Themes — Modern Frosted Glass & Classic Cards
@@ -84,6 +102,12 @@ When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a de
 </div>
 
 ---
+
+### 🆕 New in 1.1
+- **📄 Ask for a PDF, get a PDF** — "send me a PDF summary" returns a file card with Preview and Download buttons (selectable text, Hebrew RTL, tables, formulas and diagrams; generated locally).
+- **🖼️ Pinned image windows** — keep up to six captures or diagrams open beside the chat while you ask about them.
+- **💾 Save As** — you choose the folder for images, diagrams and backups.
+- **🛡️ Safer data** — automatic database backup and restore; a failed load never resets your settings.
 
 ### ✨ Key Features
 
@@ -153,7 +177,7 @@ Build outputs (`SunSync-Setup.exe`, `SunSync.msi`, `SunSync-Portable.zip`, `chec
 - **Companion not connecting after switching Wi-Fi:** SunSync automatically detects Wi-Fi changes within ~4 seconds and restarts the Companion server. You can also click **Refresh QR & Network** in **Settings -> Companion** and re-scan.
 - **Window lost off-screen after disconnecting a monitor:** Right-click the SunSync tray icon and select **Reset Window Position**.
 - **Exporting diagnostics / backups:** Open **Settings -> Usage & Diagnostics** to run SQLite integrity checks, export all chats as JSON, or copy a redacted diagnostic report (automatically stripped of keys, tokens, and screenshots).
-- **More documentation:** [Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Database Migrations](docs/DATABASE_MIGRATIONS.md) · [Release Process](docs/RELEASE_PROCESS.md) · [Known Limitations](docs/KNOWN_LIMITATIONS.md) · [Production Readiness Report](docs/PRODUCTION_READINESS_REPORT.md)
+- **More documentation:** [Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Database Migrations](docs/DATABASE_MIGRATIONS.md) · [Release Process](docs/RELEASE_PROCESS.md) · [Known Limitations](docs/KNOWN_LIMITATIONS.md)
 
 ### 📄 License Status
 
@@ -173,6 +197,23 @@ No `LICENSE` file has been applied yet pending repository owner selection (recom
 **SunSync** רצה בשקט ב-System Tray של Windows (צריכת CPU אפסית, פתיחה מיידית בלי הבהובים) וצפה בצורה חלקה מעל **כל תוכנה או וידאו במסך מלא** — כך שבלחיצת כפתור אחת (מקלדת או עט סטיילוס) אפשר ללכוד כל אזור על המסך ולקבל הסבר מיידי, להעתיק/לשמור את התמונה, לסנכרן בזמן אמת לטלפון (**Companion LIVE**), ולשמור הכל מסודר בתיקיות נושא מתקפלות.
 
 ---
+
+### 📸 ככה זה נראה
+
+צילומים של התוכנה עצמה מעל דפי הדגמה (התשובות המוצגות הן תוכן לדוגמה). [לצפייה בסרטון](docs/media/sunsync-demo.mp4)
+
+| לכידה בלחיצה אחת | תשובה ליד החומר |
+| :---: | :---: |
+| <img src="docs/images/demo-capture.png" alt="בחירת אזור במסך ותפריט פעולות מהירות" /> | <img src="docs/images/demo-answer.png" alt="הסבר בצ׳אט עם נוסחה ותרשים" /> |
+| **חלוניות צמודות** | **סיכום ב-PDF** |
+| <img src="docs/images/demo-pinned.png" alt="שתי חלוניות צמודות ליד הצ׳אט" /> | <img src="docs/images/demo-pdf.png" alt="כרטיס PDF ותצוגה מקדימה בחלונית" /> |
+
+### 🆕 חדש בגרסה 1.1
+
+- **📄 מבקשים PDF ומקבלים PDF:** כותבים "תשלח לי סיכום ב-PDF" ומקבלים כרטיס קובץ עם כפתורי **הצצה** ו-**הורד** (טקסט שניתן לסימון, עברית מימין לשמאל, טבלאות, נוסחאות ותרשימים; הקובץ נוצר מקומית במחשב).
+- **🖼️ חלוניות תמונה צמודות:** אפשר להשאיר עד שש לכידות או תרשימים פתוחים ליד הצ׳אט בזמן ששואלים עליהם.
+- **💾 שמירה בשם:** אתם בוחרים לאיזו תיקייה לשמור תמונות, תרשימים וגיבויים.
+- **🛡️ הגנה על המידע:** גיבוי ושחזור אוטומטיים של מסד הנתונים, וכשל בטעינה לעולם לא מאפס את ההגדרות.
 
 ### ✨ יכולות עיקריות
 

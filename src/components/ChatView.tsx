@@ -6,11 +6,13 @@ import {
   Camera,
   Check,
   Copy,
+  Download,
   FileCode2,
   FileText,
   FolderGit2,
   Mic,
   Paperclip,
+  PictureInPicture2,
   Play,
   RotateCw,
   Sparkles,
@@ -20,6 +22,7 @@ import {
 } from 'lucide-react';
 import { STRINGS } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
+import { copyImageDataUrlToClipboard, saveImageDataUrl } from '@shared/imageActions';
 import { usePenScroll } from '@shared/usePenScroll';
 import type { ThinkingLevel } from '@shared/types';
 import { tauriApi } from '@/lib/tauri';
@@ -81,6 +84,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
     fallbackNotice,
     routingNotice,
     focusInputTrigger,
+    composerResetSignal,
     sendMessage,
     regenerateResponse,
     stopStreaming,
@@ -138,6 +142,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [zoomToast, setZoomToast] = useState<number | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [copiedAttId, setCopiedAttId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [thinkingMenuOpen, setThinkingMenuOpen] = useState(false);
   const thinkingMenuRef = useRef<HTMLDivElement>(null);
@@ -329,7 +334,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   useEffect(() => {
     const focusComposer = () => {
       if (!document.hasFocus()) {
-        tauriApi.activateMainPanelForInput().catch(() => {});
+        tauriApi.activateMainPanelForInput(true).catch(() => {});
       }
       textareaRef.current?.focus();
     };
@@ -347,6 +352,13 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
       window.clearTimeout(t2);
     };
   }, [focusInputTrigger]);
+
+  // A quick-action capture was sent: drop the unsent draft ("Custom question" keeps it)
+  useEffect(() => {
+    if (composerResetSignal === 0) return;
+    setInput('');
+    setPendingTextFiles([]);
+  }, [composerResetSignal]);
 
   // Auto-grow composer textarea smoothly up to 5 lines; keep strictly 1 line (32px) when empty
   useEffect(() => {
@@ -869,18 +881,22 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                             );
                           }
                           const src = `data:${att.mimeType};base64,${att.dataBase64}`;
+                          const isAttCopied = copiedAttId === att.id;
                           return (
-                            <button
+                            <div
                               key={att.id}
-                              type="button"
-                              onClick={() => setLightboxImage(src)}
                               className="group/img overflow-hidden rounded-2xl border border-black/10 bg-black/[0.03] p-1.5 text-start shadow-md transition hover:border-indigo-400/50 dark:border-white/[0.12] dark:bg-white/[0.04]"
-                              title={t.chat.zoomHint}
                             >
-                              <div className="overflow-hidden rounded-xl bg-white/95">
-                                <img
-                                  src={src}
-                                  alt="Captured slide"
+                              <div className="relative overflow-hidden rounded-xl bg-white/95">
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxImage(src)}
+                                  className="block"
+                                  title={t.chat.zoomHint}
+                                >
+                                  <img
+                                    src={src}
+                                    alt="Captured slide"
                                   onLoad={() => {
                                     const box = scrollRef.current;
                                     if (!box) return;
@@ -902,11 +918,68 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                                   }}
                                   className="max-h-40 max-w-[280px] object-contain transition duration-200 group-hover/img:scale-[1.015]"
                                 />
+                                </button>
+                                <div
+                                  dir="ltr"
+                                  className="absolute bottom-1.5 left-1.5 flex items-center gap-0.5 rounded-lg border border-white/15 bg-black/70 p-0.5 text-white shadow-md backdrop-blur-md"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={async (e) => {
+                                      e.stopPropagation();
+                                      if (await copyImageDataUrlToClipboard(src)) {
+                                        setCopiedAttId(att.id);
+                                        window.setTimeout(
+                                          () => setCopiedAttId((p) => (p === att.id ? null : p)),
+                                          1600
+                                        );
+                                      }
+                                    }}
+                                    className="flex h-6 w-6 items-center justify-center rounded-md transition hover:bg-white/20"
+                                    title={isHe ? 'העתק תמונה' : 'Copy image'}
+                                  >
+                                    {isAttCopied ? (
+                                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                    ) : (
+                                      <Copy className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const ext = att.mimeType.includes('jpeg') ? 'jpg' : 'png';
+                                      void saveImageDataUrl(src, `sunsync-capture.${ext}`);
+                                    }}
+                                    className="flex h-6 w-6 items-center justify-center rounded-md transition hover:bg-white/20"
+                                    title={isHe ? 'שמור תמונה בשם…' : 'Save image as…'}
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      tauriApi
+                                        .openImageViewer({
+                                          src,
+                                          title: isHe ? 'תמונה מוצמדת' : 'Pinned Image',
+                                          theme: settings.theme,
+                                          dock: settings.panelDock,
+                                        })
+                                        .catch(() => {});
+                                    }}
+                                    className="flex h-6 w-6 items-center justify-center rounded-md transition hover:bg-white/20"
+                                    title={isHe ? 'פתח בחלונית צפה ליד הצ׳אט' : 'Pop out beside chat'}
+                                  >
+                                    <PictureInPicture2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
                               </div>
                               <div className="mt-1 px-1 text-[10px] text-ink-muted">
                                 {isHe ? 'נלכד מהמסך · לחץ להגדלה' : 'Captured from screen · click to zoom'}
                               </div>
-                            </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -934,7 +1007,10 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                     }
                   >
                     {msg.content ? (
-                      <MarkdownRenderer content={msg.content} />
+                      <MarkdownRenderer
+                        content={msg.content}
+                        streaming={msg.id === streamingMessageId}
+                      />
                     ) : isThisStreaming ? (
                       <div className="flex items-center gap-2 py-1 text-xs text-ink-secondary">
                         <span className="inline-flex gap-1">

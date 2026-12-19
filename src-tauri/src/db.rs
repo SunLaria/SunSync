@@ -53,6 +53,17 @@ pub struct CompanionSessionRecord {
 
 pub struct Database {
     conn: Mutex<Connection>,
+    /// Where the rolling backup is written (`None` for in-memory test databases).
+    backup_path: Option<PathBuf>,
+}
+
+const SETTINGS_KEY: &str = "app_settings_v1";
+
+fn settings_completed(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|v| v.get("onboardingCompleted").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
 }
 
 /// Detects Portable Mode:
@@ -120,13 +131,89 @@ impl Database {
             .map_err(|e| format!("Failed to create data directory: {e}"))?;
         Self::migrate_legacy_db_if_needed(data_dir);
         let db_path = data_dir.join(crate::constants::DB_FILENAME);
+        let backup_path = db_path.with_extension("db.bak");
+        Self::recover_if_damaged(&db_path, &backup_path);
         let mut conn = Connection::open(&db_path)
             .map_err(|e| format!("Failed to open SQLite database: {e}"))?;
         let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         Self::initialize_connection(&mut conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            backup_path: Some(backup_path),
         })
+    }
+
+    /// Restores the last good backup if the database is missing or unreadable.
+    /// The damaged file is kept aside (never deleted).
+    fn recover_if_damaged(db_path: &Path, backup_path: &Path) {
+        if !backup_path.exists() {
+            return;
+        }
+        if db_path.exists() {
+            let healthy = match Connection::open(db_path) {
+                Ok(conn) => {
+                    let _ = conn.busy_timeout(std::time::Duration::from_secs(3));
+                    match conn.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)) {
+                        Ok(result) => result == "ok",
+                        // A locked database is busy, not damaged
+                        Err(rusqlite::Error::SqliteFailure(err, _)) => {
+                            !matches!(
+                                err.code,
+                                rusqlite::ErrorCode::DatabaseCorrupt
+                                    | rusqlite::ErrorCode::NotADatabase
+                            )
+                        }
+                        Err(_) => true,
+                    }
+                }
+                Err(_) => true,
+            };
+            if healthy {
+                return;
+            }
+            let stamp = Utc::now().format("%Y%m%d-%H%M%S");
+            let aside = db_path.with_extension(format!("db.corrupt-{stamp}"));
+            if std::fs::rename(db_path, aside).is_err() {
+                return;
+            }
+        }
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = db_path.as_os_str().to_owned();
+            sidecar.push(suffix);
+            let _ = std::fs::remove_file(PathBuf::from(sidecar));
+        }
+        if std::fs::copy(backup_path, db_path).is_ok() {
+            crate::diagnostics::record("warn", "database", "restored database from backup");
+        }
+    }
+
+    /// Writes a consistent snapshot next to the database, replacing the previous one atomically.
+    pub fn backup(&self) -> Result<(), String> {
+        let Some(target) = &self.backup_path else {
+            return Ok(());
+        };
+        let tmp = target.with_extension("bak.tmp");
+        let _ = std::fs::remove_file(&tmp);
+        {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            conn.execute("VACUUM INTO ?1", params![tmp.to_string_lossy()])
+                .map_err(|e| format!("Database backup failed: {e}"))?;
+        }
+        std::fs::rename(&tmp, target).map_err(|e| format!("Database backup failed: {e}"))
+    }
+
+    pub fn checkpoint(&self) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
+
+    /// True when `value` would replace fully configured settings with first-run defaults —
+    /// only possible if the UI failed to load them, so the write must be refused.
+    pub fn would_reset_completed_settings(&self, key: &str, value: &str) -> bool {
+        key == SETTINGS_KEY
+            && !settings_completed(value)
+            && matches!(self.get_setting(key), Ok(Some(old)) if settings_completed(&old))
     }
 
     #[cfg(test)]
@@ -135,6 +222,7 @@ impl Database {
         Self::initialize_connection(&mut conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            backup_path: None,
         })
     }
 
@@ -143,7 +231,7 @@ impl Database {
             "
             PRAGMA journal_mode = WAL;
             PRAGMA foreign_keys = ON;
-            PRAGMA synchronous = NORMAL;
+            PRAGMA synchronous = FULL;
 
             CREATE TABLE IF NOT EXISTS schema_migrations (
                 version INTEGER PRIMARY KEY,
@@ -763,6 +851,7 @@ mod tests {
         Database::initialize_connection(&mut conn).unwrap();
         let db = Database {
             conn: Mutex::new(conn),
+            backup_path: None,
         };
         assert_eq!(db.schema_version().unwrap(), crate::constants::DB_SCHEMA_VERSION);
         assert!(db.check_integrity().unwrap());
@@ -826,6 +915,7 @@ mod tests {
             Database::initialize_connection(&mut conn).unwrap();
             let legacy_db = Database {
                 conn: Mutex::new(conn),
+                backup_path: None,
             };
             let conv = legacy_db
                 .create_conversation("Legacy Chat", "Math", "")
@@ -846,4 +936,32 @@ mod tests {
         drop(migrated);
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn refuses_to_reset_completed_settings() {
+        let db = Database::open_in_memory().unwrap();
+        let done = r#"{"onboardingCompleted":true}"#;
+        let fresh = r#"{"onboardingCompleted":false}"#;
+        assert!(!db.would_reset_completed_settings(SETTINGS_KEY, fresh));
+        db.set_setting(SETTINGS_KEY, done).unwrap();
+        assert!(db.would_reset_completed_settings(SETTINGS_KEY, fresh));
+        assert!(!db.would_reset_completed_settings(SETTINGS_KEY, done));
+    }
+
+    #[test]
+    fn restores_a_damaged_database_from_backup() {
+        let dir = std::env::temp_dir().join(format!("sunsync-test-{}", Uuid::new_v4()));
+        {
+            let db = Database::open(&dir).unwrap();
+            db.set_setting("probe", "kept").unwrap();
+            db.backup().unwrap();
+            db.checkpoint();
+        }
+        std::fs::write(dir.join(crate::constants::DB_FILENAME), vec![0x42u8; 8192]).unwrap();
+        let db = Database::open(&dir).unwrap();
+        assert_eq!(db.get_setting("probe").unwrap().as_deref(), Some("kept"));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

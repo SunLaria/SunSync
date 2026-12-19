@@ -1,5 +1,6 @@
 import type { AppSettings, ProviderId } from '@shared/types';
 import { tauriApi } from '@/lib/tauri';
+import { claudeVersion } from './anthropic';
 import { fetchGeminiModels } from './gemini';
 import { fetchOllamaModels } from './openai';
 import { transportRequest } from './transport';
@@ -34,7 +35,8 @@ export function scoreModelPriority(providerId: ProviderId, id: string): number {
   }
 
   if (providerId === 'openai') {
-    if (/^gpt-5/.test(lower)) return 600 - (lower.includes('mini') ? 40 : lower.includes('nano') ? 70 : 0);
+    const major = Number(/^gpt-(\d+)/.exec(lower)?.[1] ?? 0);
+    if (major >= 5) return major * 120 - (lower.includes('mini') ? 40 : lower.includes('nano') ? 70 : 0);
     if (/^o4/.test(lower)) return 540 - (lower.includes('mini') ? 20 : 0);
     if (/^o3/.test(lower)) return 510 - (lower.includes('mini') ? 25 : 0);
     if (/^gpt-4\.5/.test(lower)) return 500;
@@ -45,15 +47,13 @@ export function scoreModelPriority(providerId: ProviderId, id: string): number {
   }
 
   if (providerId === 'anthropic') {
-    const verMatch = lower.match(/claude-(\d+(?:[.-]\d+)?)/);
-    const ver = verMatch ? parseFloat(verMatch[1].replace('-', '.')) : 3.0;
-    const altMatch = lower.match(/claude-(?:opus|sonnet|haiku)-(\d+(?:[.-]\d+)?)/);
-    const finalVer = altMatch ? parseFloat(altMatch[1].replace('-', '.')) : ver;
+    // Opus of the newest generation first; Fable is far pricier, so it is never the automatic pick
     let tier = 50;
     if (lower.includes('opus')) tier = 95;
     else if (lower.includes('sonnet')) tier = 80;
+    else if (lower.includes('fable') || lower.includes('mythos')) tier = 20;
     else if (lower.includes('haiku')) tier = 45;
-    return finalVer * 100 + tier;
+    return claudeVersion(lower) * 100 + tier;
   }
 
   if (providerId === 'deepseek') {
@@ -144,7 +144,9 @@ async function fetchOpenAIModels(signal?: AbortSignal): Promise<ModelOption[]> {
       .map((i) => i.id || '')
       .filter((id) => {
         const l = id.toLowerCase();
-        if (!/^(gpt-|o1|o3|o4)/.test(l)) return false;
+        if (!/^(gpt-|o\d)/.test(l)) return false;
+        // "-pro" models only work on another endpoint than chat completions
+        if (l.includes('-pro')) return false;
         if (blocked.some((b) => l.includes(b))) return false;
         // Skip dated snapshots if we want a clean concise list
         if (/-\d{4}-\d{2}-\d{2}$/.test(l)) return false;

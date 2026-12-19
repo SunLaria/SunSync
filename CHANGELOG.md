@@ -2,6 +2,40 @@
 
 All notable changes to **SunSync** are documented in this file.
 
+## [1.1.0]
+
+### New
+- **PDF documents on request:** ask for a summary "as a PDF" and the answer arrives as a file card with **Preview** (opens in its own window beside the chat) and **Download** buttons. The PDF is produced locally by WebView2 (selectable text, Hebrew RTL, tables, KaTeX formulas, Mermaid / SVG diagrams) — nothing is uploaded and no extra library is bundled.
+- **Pinned image windows:** pop captures and diagrams out beside the chat, up to six at once; move and resize each one freely. They open and close together with the chat using the same animation, keep their places while open, and return to the default spot after being closed.
+- **Save As everywhere:** images, diagrams, diagnostics and chat backups ask where to save instead of going to Downloads.
+
+### Changed
+- Sending a capture with a quick action now clears the unsent draft in the composer; **Custom question** keeps it.
+
+### AI providers
+- Claude: current models (Opus / Sonnet / Haiku 5.5), adaptive thinking with effort levels, no more rejected request parameters, server-side fallback on declined requests.
+- OpenAI GPT-5 and newer reasoning models no longer fail the connection test.
+- Long "thinking" pauses are no longer mistaken for a stalled stream; local models get time to load.
+- DeepSeek explains that it cannot read images instead of failing with an API error.
+- Errors sent in the middle of a stream are shown instead of an empty answer.
+
+### Fixed
+- The Windows Taskbar no longer pops up over fullscreen video when the chat or a capture result opens.
+- Resizing a floating window could freeze the whole app until it was restarted.
+- Mermaid flowchart boxes rendered without their text.
+- A pinned window could not be dragged by its title text.
+- Copying a captured image failed while the panel did not have keyboard focus.
+- The chat could get stuck invisible, so the hotkey showed nothing until a restart.
+- The pinned image window slipped behind the chat after being moved over it. Whichever you clicked last now stays on top.
+- Typing over fullscreen video no longer raises the Taskbar, including on repeated or double clicks and when closing with the hotkey.
+- **Retry** now respects the monthly spending cap.
+- Updated KaTeX past advisory GHSA-238p-pmpm-9mq7.
+
+### Data safety
+- If saved data cannot be read, SunSync now shows a retry screen instead of the first-run wizard, and refuses to overwrite configured settings with defaults.
+- Rolling database backup (`sunsync.db.bak`) with automatic restore of a damaged database.
+- A crashed web renderer is reloaded automatically.
+
 ## [1.0.0] — Initial Public Release
 
 ### Core Desktop & Floating HUD Experience

@@ -1,0 +1,140 @@
+.doc-page {
+  background: #fff;
+  color: #171a21;
+  font-family: 'Segoe UI', 'Heebo', Arial, sans-serif;
+  line-height: 1.65;
+}
+.doc-page * {
+  box-sizing: border-box;
+}
+.doc-page h1:first-child {
+  margin-top: 0;
+}
+.doc-page h1,
+.doc-page h2,
+.doc-page h3,
+.doc-page h4 {
+  line-height: 1.3;
+  margin: 1.2em 0 0.5em;
+  break-after: avoid;
+}
+.doc-page h1 {
+  font-size: 20pt;
+  margin-top: 0;
+  padding-bottom: 6px;
+  border-bottom: 2px solid #6366f1;
+}
+.doc-page h2 {
+  font-size: 15pt;
+  color: #312e81;
+}
+.doc-page h3 {
+  font-size: 12.5pt;
+}
+.doc-page p,
+.doc-page ul,
+.doc-page ol,
+.doc-page table,
+.doc-page pre,
+.doc-page blockquote,
+.doc-page figure {
+  margin: 0 0 0.8em;
+}
+.doc-page ul,
+.doc-page ol {
+  padding-inline-start: 1.5em;
+}
+.doc-page li {
+  margin-bottom: 0.25em;
+}
+.doc-page a {
+  color: #4338ca;
+}
+.doc-page blockquote {
+  border-inline-start: 3px solid #a5b4fc;
+  padding-inline-start: 12px;
+  color: #475569;
+}
+.doc-page code {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 0.9em;
+  background: #f1f5f9;
+  border-radius: 4px;
+  padding: 0 4px;
+  unicode-bidi: isolate;
+}
+.doc-page pre {
+  direction: ltr;
+  text-align: left;
+  background: #f6f8fa;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  break-inside: avoid-page;
+}
+.doc-page pre code {
+  background: none;
+  padding: 0;
+}
+.doc-page table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.doc-page tr {
+  break-inside: avoid;
+}
+.doc-page th,
+.doc-page td {
+  border: 1px solid #cbd5e1;
+  padding: 5px 9px;
+  text-align: start;
+}
+.doc-page th {
+  background: #eef2ff;
+}
+.doc-page figure {
+  text-align: center;
+  break-inside: avoid;
+}
+.doc-page figure img {
+  max-width: 100%;
+  max-height: 210mm;
+}
+.doc-page .katex-display {
+  break-inside: avoid;
+}
+.doc-page .katex {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+/* Light syntax colours, scoped so they never leak into the chat's dark code blocks */
+.doc-page pre code.hljs,
+.doc-page .hljs {
+  color: #24292e;
+  background: transparent;
+}
+.doc-page .hljs-keyword,
+.doc-page .hljs-literal,
+.doc-page .hljs-type {
+  color: #d73a49;
+}
+.doc-page .hljs-string,
+.doc-page .hljs-regexp {
+  color: #032f62;
+}
+.doc-page .hljs-number,
+.doc-page .hljs-built_in,
+.doc-page .hljs-attr,
+.doc-page .hljs-variable {
+  color: #005cc5;
+}
+.doc-page .hljs-title,
+.doc-page .hljs-section {
+  color: #6f42c1;
+}
+.doc-page .hljs-comment,
+.doc-page .hljs-quote {
+  color: #6a737d;
+}

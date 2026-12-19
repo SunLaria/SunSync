@@ -13,6 +13,7 @@ import { SettingsModal } from './components/SettingsModal';
 export const App: React.FC = () => {
   const {
     initialized,
+    loadFailed,
     init,
     settings,
     isPinned,
@@ -29,11 +30,11 @@ export const App: React.FC = () => {
 
   const [pointerInside, setPointerInside] = useState(false);
   const [inputFocused, setInputFocused] = useState(false);
+  const viewerHoverRef = useRef(false);
+  const nativeDialogRef = useRef(false);
   const lastActivityRef = useRef<number>(Date.now());
   const panelVisibleRef = useRef<boolean>(true);
   const closeTimerRef = useRef<number | null>(null);
-  const hideRaf1Ref = useRef<number | null>(null);
-  const hideRaf2Ref = useRef<number | null>(null);
 
   const markActivity = useCallback(() => {
     lastActivityRef.current = Date.now();
@@ -43,14 +44,6 @@ export const App: React.FC = () => {
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
-    }
-    if (hideRaf1Ref.current !== null) {
-      window.cancelAnimationFrame(hideRaf1Ref.current);
-      hideRaf1Ref.current = null;
-    }
-    if (hideRaf2Ref.current !== null) {
-      window.cancelAnimationFrame(hideRaf2Ref.current);
-      hideRaf2Ref.current = null;
     }
   }, []);
 
@@ -64,26 +57,27 @@ export const App: React.FC = () => {
   // Zero-flicker close:
   // 1. Animate smoothly to opacity 0 (145ms).
   // 2. Lock into `'hidden'` (opacity-0) — NEVER reset back to `'idle'` before hiding!
-  // 3. Wait two rAFs so WebView2 paints & swaps the transparent frame to DWM before Win32 SW_HIDE,
+  // 3. Wait a moment so WebView2 paints & swaps the transparent frame to DWM before Win32 SW_HIDE,
   //    guaranteeing the next open NEVER flashes a stale opaque frame before animating in!
   const triggerAnimatedClose = useCallback(() => {
     if (!panelVisibleRef.current || animStateRef.current === 'closing') return;
     setAnimState('closing');
+    // The pinned image viewer plays the same exit animation at the same moment
+    tauriApi.emit('panel-closing').catch(() => {});
     cancelPendingClose();
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       panelVisibleRef.current = false;
       lastActivityRef.current = Date.now();
       setAnimState('hidden');
-      hideRaf1Ref.current = window.requestAnimationFrame(() => {
-        hideRaf1Ref.current = null;
-        hideRaf2Ref.current = window.requestAnimationFrame(() => {
-          hideRaf2Ref.current = null;
-          if (!panelVisibleRef.current) {
-            tauriApi.hideMainPanel().catch(() => {});
-          }
-        });
-      });
+      // A timer, not requestAnimationFrame: WebView2 stops delivering frames to a covered or
+      // throttled window, which left the panel "open" but invisible until a restart
+      closeTimerRef.current = window.setTimeout(() => {
+        closeTimerRef.current = null;
+        if (!panelVisibleRef.current) {
+          tauriApi.hideMainPanel().catch(() => {});
+        }
+      }, 40);
     }, 115);
   }, [cancelPendingClose]);
 
@@ -123,6 +117,11 @@ export const App: React.FC = () => {
       });
       const u2 = await tauriApi.listen('panel-request-close', () => {
         if (!active) return;
+        // The window is on screen but we think it is hidden: the user wants to see it
+        if (!panelVisibleRef.current) {
+          tauriApi.showMainPanel(true).catch(() => {});
+          return;
+        }
         triggerAnimatedClose();
       });
       const u3 = await tauriApi.listen('hotkey-capture-triggered', () => {
@@ -191,7 +190,16 @@ export const App: React.FC = () => {
         useAppStore.getState().stopStreaming();
       });
 
-      unlisteners.push(u1, u1b, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11);
+      const u12 = await tauriApi.listen<boolean>('viewer-pointer', (inside) => {
+        viewerHoverRef.current = inside;
+        markActivity();
+      });
+      const u13 = await tauriApi.listen<boolean>('native-dialog', (open) => {
+        nativeDialogRef.current = open;
+        markActivity();
+      });
+
+      unlisteners.push(u12, u13, u1, u1b, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11);
     };
 
     setup();
@@ -217,6 +225,7 @@ export const App: React.FC = () => {
   // only activate keyboard focus if the user explicitly clicks into an input/textarea to type!
   useEffect(() => {
     const onPointerDownCapture = (e: PointerEvent) => {
+      tauriApi.raisePanel().catch(() => {});
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, [contenteditable="true"]')) {
         tauriApi.activateMainPanelForInput().catch(() => {});
@@ -233,6 +242,8 @@ export const App: React.FC = () => {
     const interval = window.setInterval(() => {
       if (
         !panelVisibleRef.current ||
+        viewerHoverRef.current ||
+        nativeDialogRef.current ||
         isPinned ||
         pointerInside ||
         inputFocused ||
@@ -311,8 +322,25 @@ export const App: React.FC = () => {
 
         <div className={settingsOpen ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
           {!initialized ? (
-            <div className="flex flex-1 items-center justify-center text-xs text-ink-muted">
-              {t.loading}
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-xs text-ink-muted">
+              {loadFailed ? (
+                <>
+                  <span>
+                    {settings.language === 'he'
+                      ? 'טעינת הנתונים נכשלה. שום דבר לא נמחק — נסה שוב.'
+                      : 'Could not load your data. Nothing was deleted — try again.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => init()}
+                    className="rounded-lg bg-accent px-3 py-1.5 font-semibold text-white"
+                  >
+                    {settings.language === 'he' ? 'טען שוב' : 'Reload'}
+                  </button>
+                </>
+              ) : (
+                t.loading
+              )}
             </div>
           ) : !settings.onboardingCompleted ? (
             <OnboardingWizard />

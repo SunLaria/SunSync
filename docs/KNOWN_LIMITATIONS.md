@@ -5,7 +5,7 @@
 ### Security & Networking
 1. **LAN Companion Plaintext HTTP/WS:** Companion serves over local HTTP and WebSocket (`ws://`) on the user's private Wi-Fi network. Self-signed TLS certificates are blocked by iOS Safari and Android Chrome unless the user manually installs a custom root CA profile. Companion is disabled by default (`companionEnabled = false`) and should only be used on trusted private networks.
 2. **Unsigned Windows Binaries:** No Windows Authenticode code-signing certificate is currently configured. Windows SmartScreen may warn on first launch; verify downloads using `checksums.sha256`.
-3. **No Built-in `LICENSE` File Yet:** The repository intentionally omits a `LICENSE` file pending explicit owner selection (see Licensing Recommendations in `README.md` and `docs/PRODUCTION_READINESS_REPORT.md`).
+3. **No Built-in `LICENSE` File Yet:** The repository intentionally omits a `LICENSE` file pending explicit owner selection (see Licensing Recommendations in `README.md`).
 
 ### Platform & Hardware
 4. **Windows Only (x64):** Deep Win32 integrations (`WDA_EXCLUDEFROMCAPTURE`, `HWND_TOPMOST` fullscreen detection, Windows Pen digitizer APIs, `SunSyncCapture.exe`, Windows Credential Manager) target Windows 10/11 exclusively.

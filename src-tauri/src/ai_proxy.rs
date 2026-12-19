@@ -29,6 +29,8 @@ pub struct ProxyRequest {
     pub google_oauth_client_id: Option<String>,
     /// Optional timeout in milliseconds (prevents hanging on overloaded models during probes).
     pub timeout_ms: Option<u64>,
+    /// Longest silence allowed between stream chunks, for models that think for a long time.
+    pub idle_timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -367,7 +369,11 @@ pub async fn execute_streaming_request(
 
     let mut stream = resp.bytes_stream();
     let mut pending_bytes: Vec<u8> = Vec::new();
-    let chunk_idle_timeout = std::time::Duration::from_secs(PROXY_STREAM_IDLE_TIMEOUT_SECS);
+    let chunk_idle_timeout = std::time::Duration::from_millis(
+        req.idle_timeout_ms
+            .unwrap_or(PROXY_STREAM_IDLE_TIMEOUT_SECS * 1000)
+            .min(300_000),
+    );
 
     loop {
         tokio::select! {

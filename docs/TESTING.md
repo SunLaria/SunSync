@@ -32,12 +32,15 @@ npm run build:all
 | `db.rs` | `migrates_legacy_unversioned_db_cleanly` | Legacy v1.0.0 SQLite DB without `schema_migrations` migrates cleanly to v2 while preserving all existing conversations, messages, and settings. |
 | `db.rs` | `move_messages_rejects_empty_and_updates_count` | Rejects invalid empty reassignment and atomically updates target conversation message counts. |
 | `db.rs` | `companion_session_lifecycle_and_revocation` | Verifies session creation (SHA-256 hash storage), validation, revocation, and rejection of revoked tokens. |
+| `db.rs` | `refuses_to_reset_completed_settings` | Configured settings can never be overwritten by first-run defaults. |
+| `db.rs` | `restores_a_damaged_database_from_backup` | A corrupted database is restored from the rolling backup. |
+| `export.rs` | `sanitizes_names_without_allowing_paths` | Suggested file names cannot contain paths or forbidden characters. |
 | `diagnostics.rs` | `redacts_api_keys_and_query_secrets` | Strips `AIza...`, `sk-...`, `GOCSPX-...`, `ya29...`, and secret query parameters from diagnostic output. |
 | `diagnostics.rs` | `handles_hebrew_utf8_truncation_safely` | Truncates multi-byte Hebrew strings cleanly on UTF-8 character boundaries without panicking. |
 | `secrets.rs` | `rejects_invalid_secret_keys_and_non_allowlisted_placeholders` | Enforces allowlisted secret key identifiers. |
 | `capture.rs` | `crop_and_compress_clamps_normalized_coords_and_rejects_tiny_regions` | Clamps normalized coordinates safely and rejects accidental tiny/degenerate selections. |
 
-### Frontend / AI Orchestration Tests (`npm test` — 15 Tests)
+### Frontend / AI Orchestration Tests (`npm test` — 23 Tests)
 | Test File | Tests | What It Verifies |
 | :--- | :--- | :--- |
 | `src/shared/__tests__/securityAndConstants.test.ts` | 3 | `isSafeExternalUrl` scheme allowlist (blocking `javascript:`, `file:`, `data:`), `redactClientSecrets` scrubbing, and opt-in Companion default (`false`). |
