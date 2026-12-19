@@ -179,9 +179,9 @@ Build outputs (`SunSync-Setup.exe`, `SunSync.msi`, `SunSync-Portable.zip`, `chec
 - **Exporting diagnostics / backups:** Open **Settings -> Usage & Diagnostics** to run SQLite integrity checks, export all chats as JSON, or copy a redacted diagnostic report (automatically stripped of keys, tokens, and screenshots).
 - **More documentation:** [Architecture](docs/ARCHITECTURE.md) · [Testing](docs/TESTING.md) · [Database Migrations](docs/DATABASE_MIGRATIONS.md) · [Release Process](docs/RELEASE_PROCESS.md) · [Known Limitations](docs/KNOWN_LIMITATIONS.md)
 
-### 📄 License Status
+### 📄 License
 
-No `LICENSE` file has been applied yet pending repository owner selection (recommended options: **MIT** for maximum open-source adoption, **Apache-2.0** for explicit patent grants, or **GPL-3.0** to keep derivatives open-source). All third-party Rust and npm dependencies are open-source (MIT / Apache-2.0 / BSD / ISC).
+SunSync is released under the [MIT License](LICENSE). All third-party Rust and npm dependencies are open-source (MIT / Apache-2.0 / BSD / ISC).
 
 ---
 

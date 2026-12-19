@@ -5,12 +5,11 @@
 ### Security & Networking
 1. **LAN Companion Plaintext HTTP/WS:** Companion serves over local HTTP and WebSocket (`ws://`) on the user's private Wi-Fi network. Self-signed TLS certificates are blocked by iOS Safari and Android Chrome unless the user manually installs a custom root CA profile. Companion is disabled by default (`companionEnabled = false`) and should only be used on trusted private networks.
 2. **Unsigned Windows Binaries:** No Windows Authenticode code-signing certificate is currently configured. Windows SmartScreen may warn on first launch; verify downloads using `checksums.sha256`.
-3. **No Built-in `LICENSE` File Yet:** The repository intentionally omits a `LICENSE` file pending explicit owner selection (see Licensing Recommendations in `README.md`).
 
 ### Platform & Hardware
-4. **Windows Only (x64):** Deep Win32 integrations (`WDA_EXCLUDEFROMCAPTURE`, `HWND_TOPMOST` fullscreen detection, Windows Pen digitizer APIs, `SunSyncCapture.exe`, Windows Credential Manager) target Windows 10/11 exclusively.
-5. **DRM-Protected Video Streams:** In Live Screen Capture mode, hardware-protected DRM streams (e.g., Netflix, protected YouTube movies) may render black due to OS/browser HDCP protection; Freeze mode or standard lecture platforms (Zoom, Teams, standard YouTube, PDFs) work normally.
-6. **Local AI Usage Cost Estimates:** Token counts and USD estimates in **Usage & Diagnostics** are conservative local approximations when provider streaming responses do not emit exact `usage` metadata. Local models (Ollama / LM Studio) and `:free` models always report `$0.00`.
+3. **Windows Only (x64):** Deep Win32 integrations (`WDA_EXCLUDEFROMCAPTURE`, `HWND_TOPMOST` fullscreen detection, Windows Pen digitizer APIs, `SunSyncCapture.exe`, Windows Credential Manager) target Windows 10/11 exclusively.
+4. **DRM-Protected Video Streams:** In Live Screen Capture mode, hardware-protected DRM streams (e.g., Netflix, protected YouTube movies) may render black due to OS/browser HDCP protection; Freeze mode or standard lecture platforms (Zoom, Teams, standard YouTube, PDFs) work normally.
+5. **Local AI Usage Cost Estimates:** Token counts and USD estimates in **Usage & Diagnostics** are conservative local approximations when provider streaming responses do not emit exact `usage` metadata. Local models (Ollama / LM Studio) and `:free` models always report `$0.00`.
 
 ### Engineering / Tooling Environment Notes
 7. **`cargo-clippy` Local Component:** On developer machines where the optional `clippy` rustup component is not installed locally, Clippy runs automatically in GitHub Actions CI (`.github/workflows/ci.yml`).

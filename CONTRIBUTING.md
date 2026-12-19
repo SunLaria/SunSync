@@ -46,4 +46,4 @@ npm run tauri:dev
 
 ## Licensing Notice
 
-Please note that this repository does not currently contain a `LICENSE` file. Before submitting substantial third-party contributions, please check with the repository owner regarding licensing terms.
+SunSync is released under the [MIT License](LICENSE). Contributions are accepted under the same terms.
