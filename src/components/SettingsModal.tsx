@@ -112,6 +112,11 @@ export const SettingsModal: React.FC = () => {
   const [confirmDisconnect, setConfirmDisconnect] = useState<ProviderId | null>(null);
   const [disconnecting, setDisconnecting] = useState<ProviderId | null>(null);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!confirmDisconnect) return;
+    const timer = setTimeout(() => setConfirmDisconnect(null), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmDisconnect]);
   const [methodVendor, setMethodVendor] = useState<'google' | 'claude' | 'openai' | null>(null);
   const [oauthLoading, setOauthLoading] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
@@ -1049,32 +1054,21 @@ export const SettingsModal: React.FC = () => {
                         </button>
                         {ok && (
                           <div className="flex items-center justify-end gap-1.5 border-t border-black/5 px-2 py-1 dark:border-white/5">
-                            {confirming && (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmDisconnect(null)}
-                                className="text-[10px] text-slate-400 hover:text-slate-200"
-                              >
-                                {isHe ? 'ביטול' : 'Cancel'}
-                              </button>
-                            )}
                             <button
                               type="button"
                               disabled={disconnecting === o.pid}
                               onClick={() =>
                                 confirming ? void disconnectMethod(o.pid) : setConfirmDisconnect(o.pid)
                               }
-                              className="rounded-md bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-400 hover:bg-rose-500/25 disabled:opacity-50"
+                              className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition disabled:opacity-50 ${
+                                confirming
+                                  ? 'bg-rose-600 text-white hover:bg-rose-500'
+                                  : 'bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
+                              }`}
                             >
                               {disconnecting === o.pid
                                 ? '…'
-                                : confirming
-                                  ? isHe
-                                    ? 'בטוח? התנתק'
-                                    : 'Sure? Disconnect'
-                                  : isHe
-                                    ? 'התנתק'
-                                    : 'Disconnect'}
+                                : `${isHe ? 'התנתק' : 'Disconnect'}${confirming ? '?' : ''}`}
                             </button>
                           </div>
                         )}
