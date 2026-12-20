@@ -323,34 +323,34 @@ export const OnboardingWizard: React.FC = () => {
               <p className="mt-0.5 text-[11px] text-ink-secondary">{o.step1Sub}</p>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-2">
               <button
                 type="button"
                 onClick={() => setChoice('subscription')}
-                className={`group flex w-full items-start gap-3.5 rounded-2xl border p-4 text-start transition ${
+                className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-start transition ${
                   choice === 'subscription'
                     ? 'border-accent bg-accent-soft/70 shadow-[0_0_0_1px_rgba(99,102,241,0.35),0_8px_24px_-12px_rgba(99,102,241,0.55)]'
                     : 'border-black/10 bg-surface-elevated hover:-translate-y-px hover:border-accent/40 dark:border-white/10'
                 }`}
               >
                 <div
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
                     choice === 'subscription' ? 'bg-accent text-white' : 'bg-accent-soft text-accent'
                   }`}
                 >
-                  <ShieldCheck className="h-5 w-5" />
+                  <ShieldCheck className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-semibold text-ink">{settings.language === 'he' ? 'חשבון מנוי (CLI)' : 'Subscription account (CLI)'}</span>
                     {<span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">{settings.language === 'he' ? 'מומלץ' : 'Recommended'}</span>}
                   </div>
-                  <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">{settings.language === 'he' ? 'בלי טוקנים: משתמשים במנוי שכבר יש לכם, דרך ה-CLI של הספק.' : 'No tokens: use the plan you already pay for, through the provider\'s CLI.'}</div>
-                  <div className="mt-2 flex flex-wrap gap-1">
+                  <div className="mt-0.5 text-[10.5px] leading-snug text-ink-secondary">{settings.language === 'he' ? 'בלי טוקנים: משתמשים במנוי שכבר יש לכם, דרך ה-CLI של הספק.' : 'No tokens: use the plan you already pay for, through the provider\'s CLI.'}</div>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
                     {['Claude', 'ChatGPT', 'Gemini'].map((c) => (
                       <span
                         key={c}
-                        className="rounded-full bg-black/5 px-2 py-0.5 text-[10px] font-medium text-ink-secondary dark:bg-white/[0.07]"
+                        className="rounded-full bg-black/5 px-1.5 py-px text-[9.5px] font-medium text-ink-secondary dark:bg-white/[0.07]"
                       >
                         {c}
                       </span>
@@ -361,29 +361,29 @@ export const OnboardingWizard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => { if (choice !== 'google' && choice !== 'other_api') setChoice('google'); }}
-                className={`group flex w-full items-start gap-3.5 rounded-2xl border p-4 text-start transition ${
+                className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-start transition ${
                   (choice === 'google' || choice === 'other_api')
                     ? 'border-accent bg-accent-soft/70 shadow-[0_0_0_1px_rgba(99,102,241,0.35),0_8px_24px_-12px_rgba(99,102,241,0.55)]'
                     : 'border-black/10 bg-surface-elevated hover:-translate-y-px hover:border-accent/40 dark:border-white/10'
                 }`}
               >
                 <div
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
                     (choice === 'google' || choice === 'other_api') ? 'bg-accent text-white' : 'bg-accent-soft text-accent'
                   }`}
                 >
-                  <KeyRound className="h-5 w-5" />
+                  <KeyRound className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-semibold text-ink">{settings.language === 'he' ? 'מפתח API (טוקן)' : 'API key (token)'}</span>
                   </div>
-                  <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">{settings.language === 'he' ? 'מדביקים מפתח API ומשלמים לפי שימוש. מתאים לכל ספק.' : 'Paste an API key and pay per use. Works with any provider.'}</div>
-                  <div className="mt-2 flex flex-wrap gap-1">
+                  <div className="mt-0.5 text-[10.5px] leading-snug text-ink-secondary">{settings.language === 'he' ? 'מדביקים מפתח API ומשלמים לפי שימוש. מתאים לכל ספק.' : 'Paste an API key and pay per use. Works with any provider.'}</div>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
                     {['Gemini', 'OpenAI', 'Claude', 'OpenRouter', 'DeepSeek'].map((c) => (
                       <span
                         key={c}
-                        className="rounded-full bg-black/5 px-2 py-0.5 text-[10px] font-medium text-ink-secondary dark:bg-white/[0.07]"
+                        className="rounded-full bg-black/5 px-1.5 py-px text-[9.5px] font-medium text-ink-secondary dark:bg-white/[0.07]"
                       >
                         {c}
                       </span>
@@ -394,29 +394,29 @@ export const OnboardingWizard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setChoice('ollama')}
-                className={`group flex w-full items-start gap-3.5 rounded-2xl border p-4 text-start transition ${
+                className={`group flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-start transition ${
                   choice === 'ollama'
                     ? 'border-accent bg-accent-soft/70 shadow-[0_0_0_1px_rgba(99,102,241,0.35),0_8px_24px_-12px_rgba(99,102,241,0.55)]'
                     : 'border-black/10 bg-surface-elevated hover:-translate-y-px hover:border-accent/40 dark:border-white/10'
                 }`}
               >
                 <div
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
                     choice === 'ollama' ? 'bg-accent text-white' : 'bg-accent-soft text-accent'
                   }`}
                 >
-                  <Cpu className="h-5 w-5" />
+                  <Cpu className="h-4 w-4" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-[13px] font-semibold text-ink">{settings.language === 'he' ? 'AI מקומי' : 'Local AI'}</span>
                   </div>
-                  <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">{settings.language === 'he' ? '100% אופליין וחינמי על המחשב שלכם, בלי חשבון ובלי מפתח.' : '100% offline and free on your computer, no account or key.'}</div>
-                  <div className="mt-2 flex flex-wrap gap-1">
+                  <div className="mt-0.5 text-[10.5px] leading-snug text-ink-secondary">{settings.language === 'he' ? '100% אופליין וחינמי על המחשב שלכם, בלי חשבון ובלי מפתח.' : '100% offline and free on your computer, no account or key.'}</div>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
                     {['Ollama', 'LM Studio'].map((c) => (
                       <span
                         key={c}
-                        className="rounded-full bg-black/5 px-2 py-0.5 text-[10px] font-medium text-ink-secondary dark:bg-white/[0.07]"
+                        className="rounded-full bg-black/5 px-1.5 py-px text-[9.5px] font-medium text-ink-secondary dark:bg-white/[0.07]"
                       >
                         {c}
                       </span>
