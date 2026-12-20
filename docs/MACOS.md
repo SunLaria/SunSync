@@ -1,6 +1,6 @@
 # SunSync on macOS
 
-Status: **experimental, never run on real hardware yet** — built to be verified by a tester with a Mac.
+Status: **beta** — SunSync is developed and tested mainly on Windows. The macOS build works but has had limited testing on real Macs, so expect rough edges; feedback and diagnostics are very welcome (see the end of this page).
 
 ## Building
 - On a Mac: `npm run package:mac` → `release-mac/SunSync-macOS-universal.dmg` (Intel + Apple Silicon).
@@ -21,6 +21,7 @@ Grant **System Settings → Privacy & Security → Screen Recording** to SunSync
 | Default toggle hotkey | `Control+Shift+Tab` (⌘⇧Tab is reserved by macOS) |
 | PDF export | `WKWebView.createPDF` → one continuous page with selectable text (no page breaks) |
 | Keyboard language | Carbon input sources (read + cycle layouts) |
+| Subscription (CLI) login | Works the same as on Windows with the official `claude`, `codex` and `agy` CLIs |
 | Not available | Pen helper (`SunSyncCapture`/`SunSyncOpen`), Win+H voice typing |
 
 ## Checklist for the tester

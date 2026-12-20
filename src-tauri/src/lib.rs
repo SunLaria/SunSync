@@ -13,6 +13,7 @@ mod oauth;
 mod pen_utils;
 mod secrets;
 mod state;
+mod updater;
 mod viewer;
 mod window_utils;
 
@@ -78,7 +79,12 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updater::UpdateState::default())
         .setup(|app| {
+            // Remove leftovers of a previous portable self-update (renamed *.old files)
+            updater::cleanup_after_update();
+
             // macOS: menu-bar style app (no Dock icon / app switcher entry) so the floating panels
             // can sit above other apps' full-screen Spaces, like the Windows HUD does.
             #[cfg(target_os = "macos")]
@@ -444,6 +450,8 @@ pub fn run() {
             commands::cycle_keyboard_language,
             commands::run_platform_selftest,
             commands::cli_detect,
+            updater::update_check,
+            updater::update_install,
             commands::cli_logout,
             commands::cli_chat_stream,
             commands::cli_list_models,
@@ -495,6 +503,7 @@ pub fn run() {
             commands::companion_broadcast_stream,
             commands::diagnostics_export,
             commands::db_export_conversations,
+            commands::db_import_conversations,
             commands::db_check_integrity,
             commands::get_autostart_enabled,
             commands::set_autostart_enabled,

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, CheckCircle2, Download, FileJson, ShieldCheck } from 'lucide-react';
+import { Activity, CheckCircle2, Download, FileJson, ShieldCheck, Upload } from 'lucide-react';
+import { useAppStore } from '@/store/useAppStore';
 import { textToBase64 } from '@shared/imageActions';
 import { isMac } from '@shared/platform';
 import { tauriApi } from '@/lib/tauri';
@@ -18,6 +19,8 @@ export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = (
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [dbOk, setDbOk] = useState<boolean | null>(null);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const importInputRef = React.useRef<HTMLInputElement>(null);
+  const refreshConversations = useAppStore((st) => st.refreshConversations);
 
   useEffect(() => {
     loadUsageEntries()
@@ -58,6 +61,32 @@ export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = (
       setSelftest([`FAIL self-test: ${String(e)}`]);
     } finally {
       setSelftestRunning(false);
+    }
+  };
+
+  const handleImportConversations = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const summary = await tauriApi.dbImportConversations(await file.text());
+      await refreshConversations();
+      setExportMsg(
+        isHe
+          ? `יובאו ${summary.conversations} שיחות (${summary.messages} הודעות)${
+              summary.skippedConversations ? `, ${summary.skippedConversations} כבר קיימות ודולגו` : ''
+            }.`
+          : `Imported ${summary.conversations} chats (${summary.messages} messages)${
+              summary.skippedConversations ? `, ${summary.skippedConversations} already existed and were skipped` : ''
+            }.`
+      );
+    } catch (e) {
+      setExportMsg(
+        isHe
+          ? `הייבוא נכשל: ${e instanceof Error ? e.message : String(e)}`
+          : `Import failed: ${e instanceof Error ? e.message : String(e)}`
+      );
+    } finally {
+      if (importInputRef.current) importInputRef.current.value = '';
+      setTimeout(() => setExportMsg(null), 6000);
     }
   };
 
@@ -127,6 +156,21 @@ export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = (
           <FileJson className="h-3.5 w-3.5" />
           <span>{isHe ? 'גיבוי שיחות (JSON)' : 'Export Chats (JSON)'}</span>
         </button>
+        <button
+          type="button"
+          onClick={() => importInputRef.current?.click()}
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-black/10 bg-surface px-2.5 py-2 text-[11px] font-medium text-ink transition hover:border-accent hover:text-accent dark:border-white/10"
+        >
+          <Upload className="h-3.5 w-3.5" />
+          <span>{isHe ? 'ייבוא שיחות' : 'Import Chats'}</span>
+        </button>
+        <input
+          ref={importInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={(e) => void handleImportConversations(e.target.files?.[0])}
+        />
         <button
           type="button"
           onClick={handleExportDiagnostics}

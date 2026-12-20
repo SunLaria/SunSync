@@ -4,7 +4,7 @@
 
 # SunSync
 
-**Ultra-lightweight Universal AI Screen Assistant Overlay for Windows — capture and analyze anything on any screen (YouTube, IDEs, PDFs, browsers, apps, or live Zoom lectures) with global hotkeys, Windows Stylus/Pen support, and Real-Time Phone Companion Sync.**
+**Ultra-lightweight Universal AI Screen Assistant Overlay for Windows (macOS in beta) — capture and analyze anything on any screen (YouTube, IDEs, PDFs, browsers, apps, or live Zoom lectures) with global hotkeys, Windows Stylus/Pen support, and Real-Time Phone Companion Sync.**
 
 [![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=white)](https://tauri.app/)
 [![Rust](https://img.shields.io/badge/Rust-Native_Backend-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
@@ -50,6 +50,18 @@
 
 <img src="docs/images/demo-code.png" alt="SunSync מצביע על באג בעורך קוד" />
 
+### 🆕 חדש בגרסה 1.1.2
+
+- **🔑 מתחברים עם המנוי שלכם (CLI):** Claude, ChatGPT (Codex) ו-Gemini דרך ה-CLI הרשמי שכבר מחובר אצלכם. בלי טוקנים: SunSync לא רואה סיסמאות, מריצה את ה-CLI בלי כלים ובלי גישה לקבצים, ולעולם לא עוברת למודל אחר בלי ידיעתכם. כדאי לוודא שהשימוש תואם לתנאי המנוי שלכם.
+- **🧭 מקום אחד להתחברות:** כל ספק נפתח לחלונית קטנה עם האפשרויות שלו (מפתח API, Google Cloud OAuth, מנוי), תג **מחובר** וכפתור **התנתק** בשתי לחיצות. הגדרה מהירה חדשה עם שלוש בחירות ברורות.
+- **⚡ לכידה מהירה בהרבה:** צילום המסכים במקביל, הרקע המוקפא מוכן מיד אחרי שהחלון כבר על המסך, וגרירת הבחירה חלקה יותר. ההסבר "גרור… Esc" מופיע במסך שבו העכבר נמצא.
+- **🍎 macOS (בטא):** התוכנה רצה גם ב-macOS, בשלבי בטא. פרטים ב-[docs/MACOS.md](docs/MACOS.md).
+- **🛠️ תיקון:** מפתח API תקין שהמכסה שלו נגמרה כבר לא נחשב "לא תקין", הוא נשמר עם הודעה ברורה.
+
+| אשף הגדרה מהירה | חלונית "איך להתחבר" (אנגלית) |
+| :---: | :---: |
+| <img src="docs/images/preview-connect-wizard-he.png" alt="אשף הגדרה מהירה עם שלוש דרכי התחברות" /> | <img src="docs/images/preview-connect-dialog-en.png" alt="Connect dialog with API key and subscription options" /> |
+
 ### 🆕 חדש בגרסה 1.1
 
 - **📄 מבקשים PDF ומקבלים PDF:** כותבים "תשלח לי סיכום ב-PDF" ומקבלים כרטיס קובץ עם כפתורי **הצצה** ו-**הורד** (טקסט שניתן לסימון, עברית מימין לשמאל, טבלאות, נוסחאות ותרשימים; הקובץ נוצר מקומית במחשב).
@@ -79,6 +91,8 @@
 
 1. **גרסת Portable ללא התקנה (`SunSync-Portable.zip`):** חילוץ והפעלה מיידית של `SunSync.exe` — כל ההיסטוריה וההגדרות נשמרות בתיקייה המקומית `./data/`.
 2. **קובץ התקנה מלא ל-Windows (`SunSync-Setup.exe` או `SunSync.msi`):** התקנה נקייה עם קיצור בתפריט ההתחלה והפעלה אוטומטית עם Windows.
+
+**macOS (בטא):** אפשר לבנות DMG אוניברסלי לא חתום (`npm run package:mac` או דרך ה-CI). הוראות ושינויים ידועים ב-[docs/MACOS.md](docs/MACOS.md).
 
 *להסברים על אבטחה, בנייה מקוד המקור ופתרון תקלות ראו את [החלק באנגלית](#english). הפרויקט מופץ ברישיון [MIT](LICENSE).*
 
@@ -166,6 +180,18 @@ When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a de
 
 ---
 
+### 🆕 New in 1.1.2
+- **🔑 Connect with your own subscription (CLI)** — use your Claude, ChatGPT (Codex) or Gemini plan through the official CLI you already signed in to. No tokens: SunSync never sees passwords, runs the CLI without tools or file access, and never silently switches models. Make sure your usage fits your plan's terms.
+- **🧭 One place to connect** — each provider opens a small dialog with its options (API key, Google Cloud OAuth, subscription), a **Connected** badge and a two-step **Disconnect**. The first-run wizard now offers three clear choices.
+- **⚡ Much faster capture** — monitors are grabbed in parallel, the frozen backdrop is prepared after the overlay is already visible, and dragging the selection is smoother. The hint bar follows your pointer across monitors.
+- **🍎 macOS (beta)** — SunSync also runs on macOS. It is in beta; see [docs/MACOS.md](docs/MACOS.md).
+- **🛠️ Fix** — a valid API key whose quota is used up is no longer reported as "invalid"; it is saved with a clear message.
+
+<div align="center">
+  <img src="docs/images/preview-connect-wizard-en.png" alt="First-run wizard: subscription (CLI), API key or local AI" width="46%" />
+  <img src="docs/images/preview-connect-dialog-en.png" alt="Connect dialog with API key and subscription options" width="46%" />
+</div>
+
 ### 🆕 New in 1.1
 - **📄 Ask for a PDF, get a PDF** — "send me a PDF summary" returns a file card with Preview and Download buttons (selectable text, Hebrew RTL, tables, formulas and diagrams; generated locally).
 - **🖼️ Pinned image windows** — keep up to six captures or diagrams open beside the chat while you ask about them.
@@ -195,6 +221,8 @@ Download the latest release from the **[Releases](https://github.com/SunLaria/Su
    - All local history & settings stay self-contained inside `./data/`.
 2. **Windows Installer (`SunSync-Setup.exe` or `SunSync.msi`):**
    - Clean 1-click Windows installation with Start Menu shortcut and optional Windows Auto-Start.
+
+**macOS (beta):** an unsigned universal DMG can be built with `npm run package:mac` or by the CI job. Setup notes and known differences are in [docs/MACOS.md](docs/MACOS.md).
 
 ---
 

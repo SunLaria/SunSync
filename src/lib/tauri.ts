@@ -13,6 +13,7 @@ import type {
   PenHardwareInfo,
   PenSetupResult,
   ProcessedScreenshot,
+  UpdateInfo,
 } from '@shared/types';
 
 export function isTauriRuntime(): boolean {
@@ -57,7 +58,7 @@ export const tauriApi = {
   getRuntimeInfo: (): Promise<AppRuntimeInfo> =>
     isTauriRuntime()
       ? invoke('get_app_runtime_info')
-      : Promise.resolve({ isPortable: false, dataDir: 'browser-preview', version: '1.1.0' }),
+      : Promise.resolve({ isPortable: false, dataDir: 'browser-preview', version: '1.1.2' }),
 
   // Window control
   showMainPanel: (stealFocus?: boolean) =>
@@ -181,6 +182,9 @@ export const tauriApi = {
     cli: string
   ): Promise<Array<{ id: string; label: string; supportsVision: boolean }>> =>
     isTauriRuntime() ? invoke('cli_list_models', { cli }) : Promise.resolve([]),
+  updateCheck: (): Promise<UpdateInfo | null> =>
+    isTauriRuntime() ? invoke<UpdateInfo | null>('update_check') : Promise.resolve(null),
+  updateInstall: (): Promise<void> => invoke<void>('update_install'),
   cliLogout: (cli: string): Promise<void> =>
     invoke<void>('cli_logout', { cli }).finally(() => cliDetectCache.delete(cli)),
   /**
@@ -315,6 +319,10 @@ export const tauriApi = {
   // Diagnostics & DB Maintenance
   diagnosticsExport: (): Promise<DiagnosticExport> => invoke('diagnostics_export'),
   dbExportConversations: (): Promise<string> => invoke('db_export_conversations'),
+  dbImportConversations: (
+    json: string
+  ): Promise<{ conversations: number; messages: number; skippedConversations: number; invalid: number }> =>
+    invoke('db_import_conversations', { json }),
   dbCheckIntegrity: (): Promise<boolean> =>
     isTauriRuntime() ? invoke('db_check_integrity') : Promise.resolve(true),
 

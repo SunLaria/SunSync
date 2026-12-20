@@ -200,7 +200,7 @@ interface StoredModelAccess {
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   initialized: false,
-  runtimeInfo: { isPortable: false, dataDir: '', version: '1.1.0' },
+  runtimeInfo: { isPortable: false, dataDir: '', version: '1.1.2' },
   settings: DEFAULT_SETTINGS,
   dynamicModels: {},
   configuredProviders: [],

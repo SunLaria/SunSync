@@ -86,6 +86,15 @@ pub fn resolve_data_dir(default_app_data_dir: PathBuf) -> (PathBuf, bool) {
     (default_app_data_dir, false)
 }
 
+#[derive(Debug, Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSummary {
+    pub conversations: u32,
+    pub messages: u32,
+    pub skipped_conversations: u32,
+    pub invalid: u32,
+}
+
 impl Database {
     /// Seamlessly migrates a legacy `studylens.db` (plus WAL/SHM sidecars) to `sunsync.db`
     /// without losing a single conversation, attachment, or setting.
@@ -823,11 +832,120 @@ impl Database {
         }))
         .map_err(|e| e.to_string())
     }
+
+    /// Imports conversations from a JSON file produced by `export_conversations_json`.
+    /// Purely additive: a conversation whose id already exists is skipped (so importing the same
+    /// file twice never duplicates anything) and nothing existing is changed or deleted.
+    pub fn import_conversations_json(&self, json: &str) -> Result<ImportSummary, String> {
+        let root: serde_json::Value =
+            serde_json::from_str(json).map_err(|_| "The file is not a valid SunSync chat export.".to_string())?;
+        let convs = root
+            .get("conversations")
+            .and_then(|c| c.as_array())
+            .ok_or_else(|| "The file is not a valid SunSync chat export.".to_string())?;
+
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut summary = ImportSummary::default();
+        let now = Utc::now().timestamp_millis();
+
+        for c in convs {
+            let Some(id) = c.get("id").and_then(|v| v.as_str()).filter(|v| !v.is_empty() && v.len() <= 100) else {
+                summary.invalid += 1;
+                continue;
+            };
+            let exists: bool = tx
+                .query_row("SELECT 1 FROM conversations WHERE id = ?1", params![id], |_| Ok(true))
+                .optional()
+                .map_err(|e| e.to_string())?
+                .unwrap_or(false);
+            if exists {
+                summary.skipped_conversations += 1;
+                continue;
+            }
+            let title = c.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let title = if title.is_empty() { "Imported chat" } else { title };
+            let topic = c.get("topic").and_then(|v| v.as_str()).filter(|t| !t.is_empty()).unwrap_or("כללי");
+            let summary_text = c.get("summary").and_then(|v| v.as_str()).unwrap_or("");
+            let created = c.get("createdAt").and_then(|v| v.as_i64()).unwrap_or(now);
+            let updated = c.get("updatedAt").and_then(|v| v.as_i64()).unwrap_or(created);
+            tx.execute(
+                "INSERT INTO conversations (id, title, topic, summary, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, title, topic, summary_text, created, updated],
+            )
+            .map_err(|e| e.to_string())?;
+            summary.conversations += 1;
+
+            for m in c.get("messages").and_then(|v| v.as_array()).into_iter().flatten() {
+                let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("");
+                if !matches!(role, "user" | "assistant" | "system") {
+                    continue;
+                }
+                let content = m.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                let mid = m
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| !v.is_empty() && v.len() <= 100)
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                let created_at = m.get("createdAt").and_then(|v| v.as_i64()).unwrap_or(created);
+                let inserted = tx
+                    .execute(
+                        "INSERT OR IGNORE INTO messages (id, conversation_id, role, content, model_used, provider_used, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![
+                            mid,
+                            id,
+                            role,
+                            content,
+                            m.get("modelUsed").and_then(|v| v.as_str()),
+                            m.get("providerUsed").and_then(|v| v.as_str()),
+                            created_at
+                        ],
+                    )
+                    .map_err(|e| e.to_string())?;
+                summary.messages += inserted as u32;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(summary)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_is_additive_and_idempotent() {
+        let mk = || {
+            let mut conn = Connection::open_in_memory().unwrap();
+            Database::initialize_connection(&mut conn).unwrap();
+            Database { conn: Mutex::new(conn), backup_path: None }
+        };
+        let source = mk();
+        {
+            let conn = source.conn.lock().unwrap();
+            conn.execute("INSERT INTO conversations VALUES ('c1','Calc','Math','',100,200)", []).unwrap();
+            conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES ('m1','c1','user','hi',100)", []).unwrap();
+            conn.execute("INSERT INTO messages (id, conversation_id, role, content, created_at) VALUES ('m2','c1','assistant','hello',101)", []).unwrap();
+        }
+        let json = source.export_conversations_json().unwrap();
+
+        let target = mk();
+        {
+            let conn = target.conn.lock().unwrap();
+            conn.execute("INSERT INTO conversations VALUES ('mine','My chat','General','',1,1)", []).unwrap();
+        }
+        let first = target.import_conversations_json(&json).unwrap();
+        assert_eq!((first.conversations, first.messages, first.skipped_conversations), (1, 2, 0));
+        let again = target.import_conversations_json(&json).unwrap();
+        assert_eq!((again.conversations, again.messages, again.skipped_conversations), (0, 0, 1));
+
+        let convs = target.list_conversations(10).unwrap();
+        assert_eq!(convs.len(), 2, "existing chat must be untouched and import must not duplicate");
+        assert!(target.import_conversations_json("not json").is_err());
+        assert!(target.import_conversations_json("{\"x\":1}").is_err());
+    }
 
     #[test]
     fn migrates_legacy_unversioned_db_cleanly() {

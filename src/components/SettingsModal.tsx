@@ -10,6 +10,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   FolderOpen,
   Globe,
@@ -47,6 +48,7 @@ import { getEffectiveModels } from '@/services/ai/modelDiscovery';
 import { findBestWorkingModel } from '@/services/ai/registry';
 import { modelSupportsThinking, PROVIDER_CATALOG } from '@/services/ai/types';
 import { useAppStore } from '@/store/useAppStore';
+import { useUpdateStore } from '@/store/useUpdateStore';
 
 type TabId = 'providers' | 'companion' | 'capture' | 'pen' | 'general';
 
@@ -76,6 +78,97 @@ const ToggleSwitch: React.FC<{
   </button>
 );
 
+/** Version info + "check for updates" + the start-up check switch. */
+const UpdatesCard: React.FC<{ isHe: boolean; portableBadge: string; installedBadge: string }> = ({
+  isHe,
+  portableBadge,
+  installedBadge,
+}) => {
+  const runtimeInfo = useAppStore((st) => st.runtimeInfo);
+  const settings = useAppStore((st) => st.settings);
+  const updateSettings = useAppStore((st) => st.updateSettings);
+  const { status, info, error, check, install } = useUpdateStore();
+  const checking = status === 'checking';
+
+  const statusLine = (() => {
+    if (checking) return isHe ? 'בודק…' : 'Checking…';
+    if (status === 'uptodate') return isHe ? 'הגרסה שלך מעודכנת ✓' : 'You are up to date ✓';
+    if (status === 'available' && info)
+      return isHe ? `גרסה ${info.version} זמינה` : `Version ${info.version} is available`;
+    if (status === 'downloading' || status === 'installing')
+      return isHe ? 'מעדכן…' : 'Updating…';
+    if (status === 'error') return error ? error.slice(0, 90) : isHe ? 'הבדיקה נכשלה' : 'Check failed';
+    return '';
+  })();
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="font-semibold text-ink">
+            SunSync v{runtimeInfo.version} {runtimeInfo.isPortable ? portableBadge : installedBadge}
+          </div>
+          <div
+            className={`mt-0.5 text-[11px] ${
+              status === 'error'
+                ? 'text-rose-400'
+                : status === 'uptodate'
+                  ? 'text-emerald-400'
+                  : status === 'available'
+                    ? 'text-indigo-300'
+                    : 'text-ink-secondary'
+            }`}
+          >
+            {statusLine || (isHe ? 'עדכוני תוכנה' : 'Software updates')}
+          </div>
+        </div>
+        {status === 'available' && info ? (
+          <button
+            type="button"
+            onClick={() => void install()}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 px-3 py-1.5 text-[11px] font-semibold text-white shadow-sm transition hover:brightness-110"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {isHe ? 'עדכן' : 'Update'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={checking || status === 'downloading' || status === 'installing'}
+            onClick={() => void check(true)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-accent/50 bg-accent-soft px-3 py-1.5 text-[11px] font-medium text-accent transition hover:bg-accent hover:text-white disabled:opacity-50"
+          >
+            {checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            {isHe ? 'בדוק עדכון' : 'Check for updates'}
+          </button>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-3 border-t border-black/10 pt-3 dark:border-white/[0.08]">
+        <div>
+          <div className="font-semibold text-ink">
+            {isHe ? 'בדוק עדכונים אוטומטית' : 'Check for updates automatically'}
+          </div>
+          <div className="text-[11px] text-ink-secondary">
+            {isHe
+              ? 'בעת הפעלה, בקשה אנונימית ל-GitHub. תמיד אתה מחליט אם להתקין.'
+              : 'On start-up, one anonymous request to GitHub. You always decide whether to install.'}
+          </div>
+        </div>
+        <ToggleSwitch
+          checked={settings.autoCheckUpdates}
+          onChange={(v) => updateSettings({ autoCheckUpdates: v })}
+          ariaLabel={isHe ? 'בדוק עדכונים אוטומטית' : 'Check for updates automatically'}
+        />
+      </div>
+
+      <div dir="ltr" className="truncate font-mono text-[10px] text-ink-muted">
+        Data: {runtimeInfo.dataDir}
+      </div>
+    </div>
+  );
+};
+
 export const SettingsModal: React.FC = () => {
   const {
     settings,
@@ -95,7 +188,6 @@ export const SettingsModal: React.FC = () => {
     refreshGoogleAuth,
     companionStatus,
     setCompanionStatus,
-    runtimeInfo,
   } = useAppStore();
 
   const t = STRINGS[settings.language];
@@ -2351,15 +2443,7 @@ export const SettingsModal: React.FC = () => {
 
             <DiagnosticsAndUsageCard isHe={isHe} />
 
-            <div className="rounded-2xl border border-black/10 bg-surface-elevated p-3.5 text-[11px] text-ink-secondary shadow-sm dark:border-white/[0.08]">
-              <div className="font-semibold text-ink">
-                SunSync v{runtimeInfo.version}{' '}
-                {runtimeInfo.isPortable ? s.portableBadge : s.installedBadge}
-              </div>
-              <div dir="ltr" className="mt-1 truncate font-mono text-[10px] text-ink-muted">
-                Data: {runtimeInfo.dataDir}
-              </div>
-            </div>
+            <UpdatesCard isHe={isHe} portableBadge={s.portableBadge} installedBadge={s.installedBadge} />
           </>
         )}
       </div>

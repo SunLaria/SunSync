@@ -2,6 +2,26 @@
 
 All notable changes to **SunSync** are documented in this file.
 
+## [1.1.2]
+
+### New
+- **Connect with your subscription (CLI):** use your own Claude, ChatGPT (Codex) or Gemini plan through the official CLI you already signed in to. SunSync never sees passwords or tokens, runs the CLI without tools or file access, and never switches models behind your back (so a quota is never burned on a fallback).
+- **One place to connect:** each provider tile opens a small dialog with its options (API key, Google Cloud OAuth, subscription), a **Connected** badge and a two-step **Disconnect** (first click arms the red button, second click disconnects).
+- **New first-run wizard:** three clear choices (subscription, API key, local AI) with a pinned result strip and a compact last step that needs no scrolling.
+- **macOS (beta):** the app now builds and runs on macOS (Keychain, Screen Recording permission flow, PDF export, keyboard layout). See [docs/MACOS.md](docs/MACOS.md). The pen helpers and voice typing are Windows-only.
+- The capture hint now appears on the monitor where your pointer is.
+- **In-app updates:** SunSync checks GitHub for a newer release when it starts (switch it off in Settings -> General, or press "Check for updates") and asks whether to update, later, or skip that version. Installed builds update in place; portable builds replace their own files in the app folder. Packages are signed and verified before anything is installed. Your settings, history and keys are never touched.
+- **Import chats:** Settings -> Usage & Diagnostics can now import a chat export (JSON). Import only adds chats that are not already there.
+
+### Changed
+- **Much faster capture:** the screen is grabbed in parallel per monitor and the frozen backdrop is prepared right after the overlay is already on screen; dragging the selection is smoother.
+- The connection check row sits directly under the active-provider card.
+- The binary and crate are now named `sunsync` (existing data and saved keys are migrated automatically).
+
+### Fixed
+- A valid API key whose quota was used up (HTTP 429) was reported as "invalid" and not saved. It is now saved with a clear "key is valid, quota is used up right now" message.
+- Background checks no longer launch the CLIs dozens of times per page load.
+
 ## [1.1.0]
 
 ### New

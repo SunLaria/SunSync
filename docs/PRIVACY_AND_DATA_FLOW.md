@@ -40,3 +40,10 @@ The diagnostic export produced by `diagnostics_export` intentionally **excludes*
 ## Local Backup
 
 A snapshot of the database (`sunsync.db.bak`, same folder) is refreshed shortly after startup, every 30 minutes and on quit. It restores a missing or damaged `sunsync.db`. Deleted conversations leave it at the next refresh. To erase everything, delete both files.
+
+## Update check
+
+On start-up (at most once every 6 hours, switchable in Settings -> General) SunSync performs one HTTPS GET for
+`https://github.com/SunLaria/SunSync/releases/latest/download/latest.json`. No identifiers, usage data, chats or
+settings are sent; GitHub sees the request like any other download. Updates are only installed after the user
+confirms, and every package is verified against the public key built into the app before it is used.

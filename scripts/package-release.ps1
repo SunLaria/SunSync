@@ -34,7 +34,42 @@ $OpenHelperSrc = Join-Path $Root "src-tauri\capture-trigger\target\release\SunSy
 Copy-Item -Force $HelperSrc (Join-Path $Root "src-tauri\SunSyncCapture.exe")
 Copy-Item -Force $OpenHelperSrc (Join-Path $Root "src-tauri\SunSyncOpen.exe")
 
-npx.cmd tauri build
+# --- Update signing (in-app updater) -------------------------------------------------------
+# The private key lives OUTSIDE the repo: %USERPROFILE%\.sunsync-signing\sunsync.key
+# (backup copy: Windows Credential Manager entry "SunSync.UpdateSigningKey"). Never commit it.
+function Get-UpdateSigningKey {
+    $keyFile = if ($env:SUNSYNC_SIGNING_KEY_PATH) { $env:SUNSYNC_SIGNING_KEY_PATH } else { Join-Path $env:USERPROFILE ".sunsync-signing\sunsync.key" }
+    if (Test-Path $keyFile) { return (Get-Content $keyFile -Raw).Trim() }
+    # Fallback: read the backup from Credential Manager
+    Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+public static class SunSyncCred {
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct CREDENTIAL { public uint Flags; public uint Type; public string TargetName; public string Comment; public long LastWritten; public uint CredentialBlobSize; public IntPtr CredentialBlob; public uint Persist; public uint AttributeCount; public IntPtr Attributes; public string TargetAlias; public string UserName; }
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CredRead(string target, uint type, uint flags, out IntPtr cred);
+  [DllImport("advapi32.dll")] static extern void CredFree(IntPtr cred);
+  public static string Read(string target) {
+    IntPtr p; if (!CredRead(target, 1, 0, out p)) return null;
+    try { var c = (CREDENTIAL)Marshal.PtrToStructure(p, typeof(CREDENTIAL)); return Marshal.PtrToStringUni(c.CredentialBlob, (int)c.CredentialBlobSize / 2); } finally { CredFree(p); }
+  }
+}
+"@ -ErrorAction SilentlyContinue
+    $v = [SunSyncCred]::Read("SunSync.UpdateSigningKey")
+    if ($v) { return $v.Trim() }
+    return $null
+}
+
+$SigningKey = Get-UpdateSigningKey
+$TauriBuildArgs = @()
+if ($SigningKey) {
+    $env:TAURI_SIGNING_PRIVATE_KEY = $SigningKey
+    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+    $TauriBuildArgs += @("--config", '{"bundle":{"createUpdaterArtifacts":true}}')
+    Write-Host "Update signing key found: installers and the portable zip will be signed." -ForegroundColor DarkGray
+} else {
+    Write-Warning "No update signing key found. Building WITHOUT in-app update artifacts (latest.json will not be created)."
+}
+
+npx.cmd tauri build @TauriBuildArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $ReleaseDir = Join-Path $Root "release"
@@ -88,6 +123,42 @@ try {
     $MsiFiles = Get-ChildItem (Join-Path $Root "src-tauri\target\release\bundle\msi\*.msi") -ErrorAction SilentlyContinue
     foreach ($f in $MsiFiles) {
         Copy-Item $f.FullName (Join-Path $ReleaseDir "SunSync.msi")
+    }
+
+    if ($SigningKey) {
+        Write-Host "      Signing portable zip and writing latest.json for the in-app updater..." -ForegroundColor Cyan
+        foreach ($pair in @(@("nsis\*.exe.sig", "SunSync-Setup.exe.sig"), @("msi\*.msi.sig", "SunSync.msi.sig"))) {
+            $sig = Get-ChildItem (Join-Path $Root ("src-tauri\target\release\bundle\" + $pair[0])) -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $sig) { throw "Missing updater signature for $($pair[1]). Was the build run with the signing key?" }
+            Copy-Item $sig.FullName (Join-Path $ReleaseDir $pair[1])
+        }
+        # `tauri signer sign` reads the key text from the environment (set above)
+        npx.cmd tauri signer sign $ZipPath
+        if ($LASTEXITCODE -ne 0) { throw "Signing the portable zip failed." }
+        if (-not (Test-Path ($ZipPath + ".sig"))) { throw "Portable zip signature was not created." }
+
+        $Base = "https://github.com/SunLaria/SunSync/releases/download/v$AppVersion"
+        $Notes = ""
+        $ChangelogPath = Join-Path $Root "CHANGELOG.md"
+        if (Test-Path $ChangelogPath) {
+            $m = [regex]::Match((Get-Content $ChangelogPath -Raw -Encoding UTF8), "(?ms)^## \[$([regex]::Escape($AppVersion))\]\s*\r?\n(.*?)(?=^## \[|\z)")
+            if ($m.Success) { $Notes = $m.Groups[1].Value.Trim() }
+        }
+        $NsisSig = (Get-Content (Join-Path $ReleaseDir "SunSync-Setup.exe.sig") -Raw).Trim()
+        $MsiSig = (Get-Content (Join-Path $ReleaseDir "SunSync.msi.sig") -Raw).Trim()
+        $ZipSig = (Get-Content ($ZipPath + ".sig") -Raw).Trim()
+        $Latest = [ordered]@{
+            version  = $AppVersion
+            notes    = $Notes
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = [ordered]@{
+                "windows-x86_64"       = @{ signature = $NsisSig; url = "$Base/SunSync-Setup.exe" }
+                "windows-x86_64-nsis"  = @{ signature = $NsisSig; url = "$Base/SunSync-Setup.exe" }
+                "windows-x86_64-msi"   = @{ signature = $MsiSig;  url = "$Base/SunSync.msi" }
+            }
+            portable = @{ signature = $ZipSig; url = "$Base/SunSync-Portable.zip" }
+        }
+        $Latest | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $ReleaseDir "latest.json") -Encoding UTF8
     }
 
     Write-Host "[5/5] Generating SHA-256 Checksums & Release Manifest..." -ForegroundColor Cyan

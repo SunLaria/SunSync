@@ -9,6 +9,8 @@ import { HistoryDrawer } from './components/HistoryDrawer';
 import { ImageLightbox } from './components/ImageLightbox';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { SettingsModal } from './components/SettingsModal';
+import { UpdateDialog } from './components/UpdateDialog';
+import { useUpdateStore } from '@/store/useUpdateStore';
 
 export const App: React.FC = () => {
   const {
@@ -23,6 +25,13 @@ export const App: React.FC = () => {
     lightboxImage,
     setLightboxImage,
   } = useAppStore();
+
+  // Quiet start-up check for a newer release (can be switched off in Settings -> General)
+  useEffect(() => {
+    if (!initialized || !settings.onboardingCompleted || !settings.autoCheckUpdates) return;
+    const id = window.setTimeout(() => void useUpdateStore.getState().check(false), 8000);
+    return () => window.clearTimeout(id);
+  }, [initialized, settings.onboardingCompleted, settings.autoCheckUpdates]);
 
   const [animState, setAnimState] = useState<'hidden' | 'opening' | 'idle' | 'closing'>('opening');
   const animStateRef = useRef(animState);
@@ -351,6 +360,7 @@ export const App: React.FC = () => {
 
         <HistoryDrawer />
         <SettingsModal />
+        <UpdateDialog />
         <ImageLightbox src={lightboxImage} onClose={() => setLightboxImage(null)} />
       </div>
 

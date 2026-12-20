@@ -1155,6 +1155,17 @@ pub fn db_export_conversations(state: State<'_, AppState>) -> Result<String, Str
 }
 
 #[tauri::command]
+pub fn db_import_conversations(
+    state: State<'_, AppState>,
+    json: String,
+) -> Result<crate::db::ImportSummary, String> {
+    if json.len() > 100 * 1024 * 1024 {
+        return Err("The file is too large.".to_string());
+    }
+    state.db.import_conversations_json(&json)
+}
+
+#[tauri::command]
 pub fn db_check_integrity(state: State<'_, AppState>) -> Result<bool, String> {
     state.db.check_integrity()
 }

@@ -85,6 +85,21 @@ export interface CaptureSessionPayload {
   cursor?: [number, number] | null;
 }
 
+export interface UpdateInfo {
+  version: string;
+  currentVersion: string;
+  notes: string;
+  date?: string | null;
+  /** installer = NSIS/MSI in-place update, portable = files swapped inside the app folder */
+  mode: 'installer' | 'portable';
+}
+
+export interface UpdateProgressPayload {
+  phase: 'download' | 'install';
+  downloaded: number;
+  total?: number | null;
+}
+
 export interface CapturePreviewPayload {
   sessionId: number;
   previewBase64: string;
@@ -207,6 +222,8 @@ export interface AppSettings {
   autoHideSeconds: number;
   excludeFromCapture: boolean;
   autoStartEnabled: boolean;
+  /** Quietly look for a newer release on GitHub at start-up (the user still decides to install). */
+  autoCheckUpdates: boolean;
   smartTopicRouting: boolean;
   freezeScreenOnCapture: boolean;
   /** 'menu' shows the cursor-anchored quick menu; any quickAction id auto-runs that action on pen/mouse release */
@@ -323,6 +340,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoHideSeconds: 12,
   excludeFromCapture: false,
   autoStartEnabled: true,
+  autoCheckUpdates: true,
   smartTopicRouting: true,
   freezeScreenOnCapture: true,
   defaultCaptureAction: 'menu',
