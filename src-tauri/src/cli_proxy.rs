@@ -127,9 +127,75 @@ fn isolated_home() -> Option<std::path::PathBuf> {
     std::env::var_os("SUNSYNC_CLI_HOME").map(std::path::PathBuf::from)
 }
 
+/// npm installs CLIs on Windows as `name.cmd` shims. Running a shim means `cmd.exe` + extra console
+/// hosts for every call; launching what the shim points at (`something.exe`, or `node script.js`)
+/// is quieter and faster. Returns None for anything it does not recognise (the caller then runs the
+/// original path exactly as before).
+#[cfg(windows)]
+fn resolve_npm_shim(path: &Path) -> Option<(PathBuf, Vec<std::ffi::OsString>)> {
+    if !path.extension().map(|e| e.eq_ignore_ascii_case("cmd")).unwrap_or(false) {
+        return None;
+    }
+    let dir = path.parent()?;
+    let text = std::fs::read_to_string(path).ok()?;
+    // The shim ends with: "%dp0%\relative\target" %*   (or  "%_prog%"  "%dp0%\script.js" %*)
+    let marker = "%dp0%\\";
+    // The real command is the LAST such reference (earlier ones are `IF EXIST "%dp0%\node.exe"` checks)
+    let target_rel = text
+        .match_indices(marker)
+        .filter_map(|(i, _)| {
+            let rest = &text[i + marker.len()..];
+            let end = rest.find('"')?;
+            Some(rest[..end].to_string())
+        })
+        .filter(|r| {
+            let l = r.to_ascii_lowercase();
+            (l.ends_with(".exe") && l != "node.exe") || l.ends_with(".js")
+        })
+        .last()?;
+    if target_rel.contains("..") || target_rel.contains(':') || target_rel.starts_with(['\\', '/']) {
+        return None;
+    }
+    let target = dir.join(&target_rel);
+    if !target.is_file() {
+        return None;
+    }
+    if target_rel.to_ascii_lowercase().ends_with(".exe") {
+        return Some((target, vec![]));
+    }
+    // JavaScript entry point: needs node (next to the shim, else on PATH)
+    let node = {
+        let local = dir.join("node.exe");
+        if local.is_file() {
+            local
+        } else {
+            candidate_dirs()
+                .into_iter()
+                .map(|d| d.join("node.exe"))
+                .find(|p| p.is_file())?
+        }
+    };
+    Some((node, vec![target.into_os_string()]))
+}
+
 fn base_command(path: &Path) -> Command {
-    let mut cmd = Command::new(path);
+    #[cfg(windows)]
+    let (program, prefix_args) = resolve_npm_shim(path).unwrap_or((path.to_path_buf(), vec![]));
+    #[cfg(not(windows))]
+    let (program, prefix_args): (PathBuf, Vec<std::ffi::OsString>) = (path.to_path_buf(), vec![]);
+
+    let mut cmd = Command::new(&program);
+    cmd.args(&prefix_args);
     cmd.kill_on_drop(true);
+    // Claude Code may start a background self-update when it has not been used for a while.
+    // Not something SunSync's short-lived calls should trigger (your own terminal use is unaffected).
+    let is_claude = path
+        .file_stem()
+        .map(|n| n.eq_ignore_ascii_case("claude"))
+        .unwrap_or(false);
+    if is_claude {
+        cmd.env("DISABLE_AUTOUPDATER", "1");
+    }
     if let Some(h) = isolated_home() {
         cmd.env("USERPROFILE", &h)
             .env("HOME", &h)
@@ -681,6 +747,80 @@ fn clear_cancel(state: &AppState, request_id: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    fn shim_dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("sunsync-shim-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn npm_shim_pointing_to_exe_is_run_directly() {
+        let d = shim_dir("exe");
+        let bin = d.join("node_modules").join("pkg").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("tool.exe"), b"x").unwrap();
+        let shim = d.join("tool.cmd");
+        std::fs::write(&shim, "@ECHO off\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\pkg\\bin\\tool.exe\"   %*\r\n").unwrap();
+        let (prog, args) = resolve_npm_shim(&shim).expect("recognised");
+        assert!(prog.ends_with("tool.exe"));
+        assert!(args.is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn npm_shim_pointing_to_js_runs_node_with_the_script() {
+        let d = shim_dir("js");
+        let bin = d.join("node_modules").join("pkg").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("tool.js"), b"x").unwrap();
+        std::fs::write(d.join("node.exe"), b"x").unwrap();
+        let shim = d.join("tool.cmd");
+        std::fs::write(&shim, "IF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n)\r\n\"%_prog%\"  \"%dp0%\\node_modules\\pkg\\bin\\tool.js\" %*\r\n").unwrap();
+        let (prog, args) = resolve_npm_shim(&shim).expect("recognised");
+        assert!(prog.ends_with("node.exe"));
+        assert_eq!(args.len(), 1);
+        assert!(args[0].to_string_lossy().ends_with("tool.js"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// On a machine with npm-installed CLIs, the real shims must resolve to a direct launch.
+    #[cfg(windows)]
+    #[test]
+    fn real_npm_shims_resolve_without_cmd_exe() {
+        for cli in ["claude", "codex"] {
+            let Ok(path) = resolve_cli(cli) else { continue };
+            if path.extension().map(|e| e.eq_ignore_ascii_case("cmd")).unwrap_or(false) {
+                let (prog, _args) = resolve_npm_shim(&path)
+                    .unwrap_or_else(|| panic!("{cli}: shim {} was not recognised", path.display()));
+                assert!(
+                    !prog.to_string_lossy().to_ascii_lowercase().ends_with("cmd.exe"),
+                    "{cli} must not run through cmd.exe"
+                );
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unknown_or_unsafe_shims_fall_back_to_the_original_path() {
+        let d = shim_dir("bad");
+        let shim = d.join("tool.cmd");
+        // target missing
+        std::fs::write(&shim, "\"%dp0%\\node_modules\\nope\\tool.exe\" %*").unwrap();
+        assert!(resolve_npm_shim(&shim).is_none());
+        // path traversal must be refused even if the file exists
+        std::fs::write(d.parent().unwrap().join("evil.exe"), b"x").unwrap();
+        std::fs::write(&shim, "\"%dp0%\\..\\evil.exe\" %*").unwrap();
+        assert!(resolve_npm_shim(&shim).is_none());
+        // not a .cmd at all
+        assert!(resolve_npm_shim(&d.join("tool.exe")).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     use super::*;
     use std::io::Cursor;
 
