@@ -118,7 +118,7 @@ jobs:
           workspaces: src-tauri -> target
 
       - name: Package universal DMG
-        run: ./scripts/package-release-mac.sh
+        run: bash ./scripts/package-release-mac.sh
 
       - name: Rust unit tests (macOS)
         run: cargo test --lib --manifest-path src-tauri/Cargo.toml
