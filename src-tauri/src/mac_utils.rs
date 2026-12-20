@@ -171,7 +171,7 @@ pub fn cycle_keyboard_language() -> (String, String) {
                 None
             }
         };
-        CFRelease(list);
+        CFRelease(list as CFTypeRef);
         result.unwrap_or_else(current_keyboard_language)
     }
 }
