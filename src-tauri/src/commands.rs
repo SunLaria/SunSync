@@ -321,17 +321,26 @@ pub async fn start_region_capture(
     let settle_ms = if had_visible_window { 90 } else { 10 };
     tokio::time::sleep(Duration::from_millis(settle_ms)).await;
 
+    static SESSION_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let session_id = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
+
     let (bounds, payload) = if should_freeze {
-        // Capture & build overlay preview in ONE blocking task (avoids redundant 132MB RGBA clone)
-        let (captured, payload) = tokio::task::spawn_blocking(|| {
-            let captured = capture::capture_virtual_screen()?;
-            let payload = capture::build_overlay_preview(&captured)?;
-            Ok::<_, String>((captured, payload))
-        })
-        .await
-        .map_err(|e| format!("Capture thread panicked: {e}"))??;
+        // Two-phase freeze: grab the pixels now (fast), show the overlay immediately, and encode
+        // the dimmed backdrop image right after. The screen is static, so the overlay looks the
+        // same before and after the backdrop arrives, but selection becomes available much sooner.
+        let captured = tokio::task::spawn_blocking(capture::capture_virtual_screen)
+            .await
+            .map_err(|e| format!("Capture thread panicked: {e}"))??;
 
         let bounds = captured.bounds;
+        let payload = CaptureSessionPayload {
+            preview_base64: None,
+            preview_mime: None,
+            frozen: true,
+            bounds,
+            monitors: captured.monitors.clone(),
+            session_id,
+        };
         {
             let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
             *guard = Some(captured);
@@ -353,6 +362,7 @@ pub async fn start_region_capture(
             frozen: false,
             bounds,
             monitors,
+            session_id,
         };
         (bounds, payload)
     };
@@ -378,6 +388,34 @@ pub async fn start_region_capture(
             .map_err(|_| "Overlay main-thread dispatch failed".to_string())??;
 
         diagnostics::record("info", "capture", "overlay shown (noactivate HUD)");
+
+        if should_freeze {
+            // Encode the frozen backdrop in the background and hand it to the overlay when ready
+            let app_prev = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let image = match app_prev.try_state::<AppState>() {
+                    Some(st) => match st.pending_capture.lock() {
+                        Ok(g) => g.as_ref().map(|c| c.image.clone()),
+                        Err(_) => None,
+                    },
+                    None => None,
+                };
+                // None = the user already finished/cancelled before the backdrop was needed
+                let Some(image) = image else { return };
+                if let Ok(p) = capture::encode_preview(&image) {
+                    if let Some(ov) = app_prev.get_webview_window("overlay") {
+                        let _ = ov.emit(
+                            "capture-preview-ready",
+                            capture::CapturePreviewPayload {
+                                session_id,
+                                preview_base64: p.data_base64,
+                                preview_mime: p.mime_type,
+                            },
+                        );
+                    }
+                }
+            });
+        }
 
         // Overlay is permanently non-activating, so register a temporary global Escape hotkey
         // to cancel capture cleanly WITHOUT stealing focus or exiting YouTube fullscreen!

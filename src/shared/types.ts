@@ -79,6 +79,14 @@ export interface CaptureSessionPayload {
   frozen: boolean;
   bounds: VirtualScreenBounds;
   monitors: MonitorRect[];
+  /** Matches a late-arriving backdrop (capture-preview-ready) to its capture. */
+  sessionId?: number;
+}
+
+export interface CapturePreviewPayload {
+  sessionId: number;
+  previewBase64: string;
+  previewMime: string;
 }
 
 export interface ProcessedScreenshot {

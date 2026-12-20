@@ -206,7 +206,7 @@ export const OnboardingWizard: React.FC = () => {
           ok: true,
           msg: he ? 'מחובר דרך המנוי שלך.' : 'Connected through your subscription.',
         });
-        setTimeout(() => setStep(3), 650);
+        setTimeout(() => setStep(3), 900);
         return;
       } else if (choice === 'ollama') {
         const cleanUrl = ollamaUrl.trim() || 'http://127.0.0.1:11434';
@@ -250,7 +250,7 @@ export const OnboardingWizard: React.FC = () => {
       if (res.ok && res.selectedModel) {
         await updateSettings({ activeModel: res.selectedModel });
         setTestResult({ ok: true, msg: res.message });
-        setTimeout(() => setStep(3), 650);
+        setTimeout(() => setStep(3), 900);
       } else {
         setTestResult({ ok: false, msg: res.message });
       }
@@ -810,35 +810,12 @@ export const OnboardingWizard: React.FC = () => {
               </>
             )}
 
-            {testingStatus && (
-              <div className="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent-soft/60 p-3 text-[11px] text-ink">
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
-                <span>{testingStatus}</span>
-              </div>
-            )}
-
-            {testResult && (
-              <div
-                className={`flex items-start gap-2 rounded-xl p-3 text-[11px] ${
-                  testResult.ok
-                    ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                    : 'border border-rose-500/30 bg-rose-500/15 text-rose-300'
-                }`}
-              >
-                {testResult.ok ? (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                ) : (
-                  <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                )}
-                <span className="break-words">{testResult.msg}</span>
-              </div>
-            )}
           </div>
         )}
 
         {step === 3 && (
-          <div className="space-y-4">
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-emerald-300">
+          <div className="space-y-2.5">
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-emerald-300">
               <CheckCircle2 className="h-5 w-5 shrink-0" />
               <div>
                 <div className="font-semibold">{o.connectedOk(resolvedMeta.shortName)}</div>
@@ -846,10 +823,10 @@ export const OnboardingWizard: React.FC = () => {
               </div>
             </div>
 
-            <div className="space-y-2.5 rounded-xl border border-black/10 bg-surface-elevated p-3.5 dark:border-white/10">
-              <div className="font-semibold text-ink">{o.hotkeyLabel}</div>
+            <div className="space-y-2 rounded-xl border border-black/10 bg-surface-elevated p-3 dark:border-white/10">
+              <div className="text-[12px] font-semibold text-ink">{o.hotkeyLabel}</div>
               <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-black/10 bg-surface px-3 py-2 dark:border-white/10">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-black/10 bg-surface px-3 py-1.5 dark:border-white/10">
                   <span className="text-[11px] font-medium text-ink">
                     {settings.language === 'he' ? 'לכידת מסך' : 'Capture Screen'}
                   </span>
@@ -866,7 +843,7 @@ export const OnboardingWizard: React.FC = () => {
                     ))}
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-black/10 bg-surface px-3 py-2 dark:border-white/10">
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-black/10 bg-surface px-3 py-1.5 dark:border-white/10">
                   <span className="text-[11px] font-medium text-ink">
                     {settings.language === 'he' ? 'פתיחה / הסתרה של הצ׳אט' : 'Open / Hide Chat'}
                   </span>
@@ -884,9 +861,7 @@ export const OnboardingWizard: React.FC = () => {
                   </div>
                 </div>
               </div>
-              <p className="text-[11px] leading-relaxed text-ink-secondary">{o.hotkeyDesc}</p>
-
-              <label className="flex cursor-pointer select-none items-center gap-2 pt-1 text-[11px] text-ink-secondary hover:text-ink">
+              <label className="flex cursor-pointer select-none items-center gap-2 text-[10.5px] text-ink-secondary hover:text-ink">
                 <input
                   type="checkbox"
                   checked={customizeHotkey}
@@ -936,13 +911,42 @@ export const OnboardingWizard: React.FC = () => {
               )}
             </div>
 
-            <div className="rounded-xl border border-accent/25 bg-accent-soft/40 p-3 text-[11px] leading-relaxed text-ink-secondary">
+            <div className="rounded-xl border border-accent/25 bg-accent-soft/40 p-2.5 text-[10.5px] leading-snug text-ink-secondary">
               <strong className="text-ink">{o.companionTipTitle}</strong>{' '}
               {o.companionTipBody(settings.companionPort)}
             </div>
           </div>
         )}
       </div>
+
+      {/* Pinned status strip: the verification result must be visible without scrolling */}
+      {step === 2 && (testingStatus || testResult) && (
+        <div className="shrink-0 space-y-2 px-5 pb-2">
+            {testingStatus && (
+            <div className="flex items-center gap-2 rounded-xl border border-accent/30 bg-accent-soft/60 p-3 text-[11px] text-ink">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
+              <span>{testingStatus}</span>
+            </div>
+          )}
+
+          {testResult && (
+            <div
+              className={`flex items-start gap-2 rounded-xl p-3 text-[11px] ${
+                testResult.ok
+                  ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                  : 'border border-rose-500/30 bg-rose-500/15 text-rose-300'
+              }`}
+            >
+              {testResult.ok ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : (
+                <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              )}
+              <span className="break-words">{testResult.msg}</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Fixed Bottom Action Bar */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-black/10 bg-surface-elevated/60 px-5 py-3 dark:border-white/10">

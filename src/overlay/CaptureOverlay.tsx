@@ -14,6 +14,7 @@ import {
   DEFAULT_SETTINGS,
   type AppLanguage,
   type AppSettings,
+  type CapturePreviewPayload,
   type CaptureSessionPayload,
   type CompanionStatus,
   type QuickActionItem,
@@ -61,6 +62,8 @@ export const CaptureOverlay: React.FC = () => {
   const [menuVisible, setMenuVisible] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const pendingSelRef = useRef<Rect | null>(null);
+  const rafRef = useRef<number | null>(null);
   // Prevents double-dispatch while letting forgiving onPointerDown fire immediately on loose stylus/pen taps
   const actionDispatchedRef = useRef(false);
 
@@ -125,6 +128,14 @@ export const CaptureOverlay: React.FC = () => {
         setReleaseAnchor(null);
         loadRuntimePrefs();
       });
+      const uPrev = await tauriApi.listen<CapturePreviewPayload>('capture-preview-ready', (p) => {
+        if (!active) return;
+        setSession((prev) =>
+          prev && prev.sessionId === p.sessionId
+            ? { ...prev, previewBase64: p.previewBase64, previewMime: p.previewMime }
+            : prev
+        );
+      });
       const u2 = await tauriApi.listen<CompanionStatus>('companion-status-changed', (st) => {
         if (!active) return;
         setCompanionStatus(st);
@@ -137,7 +148,7 @@ export const CaptureOverlay: React.FC = () => {
         if (!active) return;
         void handleCancel();
       });
-      unlisteners.push(u1, u2, u3, u4);
+      unlisteners.push(u1, uPrev, u2, u3, u4);
     };
 
     bind();
@@ -176,6 +187,7 @@ export const CaptureOverlay: React.FC = () => {
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     setStartPt({ x, y });
+    pendingSelRef.current = { x, y, w: 0, h: 0 };
     setSelection({ x, y, w: 0, h: 0 });
     setMenuVisible(false);
     setDragging(true);
@@ -189,12 +201,19 @@ export const CaptureOverlay: React.FC = () => {
     const currX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
     const currY = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
 
-    setSelection({
+    // One state update per display frame (pointer events can arrive faster than the screen paints)
+    pendingSelRef.current = {
       x: Math.min(startPt.x, currX),
       y: Math.min(startPt.y, currY),
       w: Math.abs(currX - startPt.x),
       h: Math.abs(currY - startPt.y),
-    });
+    };
+    if (rafRef.current === null) {
+      rafRef.current = window.requestAnimationFrame(() => {
+        rafRef.current = null;
+        if (pendingSelRef.current) setSelection(pendingSelRef.current);
+      });
+    }
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -206,17 +225,26 @@ export const CaptureOverlay: React.FC = () => {
       // ignore
     }
 
+    // Flush the latest coalesced rectangle so the final selection is never one frame stale
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    const finalSel = pendingSelRef.current ?? selection;
+    pendingSelRef.current = null;
+
     const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect || !selection || selection.w < 14 || selection.h < 14) {
+    if (!rect || !finalSel || finalSel.w < 14 || finalSel.h < 14) {
       setSelection(null);
       setMenuVisible(false);
       return;
     }
+    setSelection(finalSel);
 
     if (defaultCaptureAction !== 'menu' && !e.shiftKey) {
       const matched = quickActions.find((qa) => qa.id === defaultCaptureAction);
       if (matched) {
-        void handleActionClick(matched, selection);
+        void handleActionClick(matched, finalSel);
         return;
       }
     }
@@ -381,7 +409,7 @@ export const CaptureOverlay: React.FC = () => {
       onPointerUp={onPointerUp}
       style={{ touchAction: 'none' }}
       className={`relative h-screen w-screen cursor-crosshair overflow-hidden select-none ${
-        isFrozen ? 'bg-black/50' : 'bg-transparent'
+        isFrozen && previewUrl ? 'bg-black/50' : 'bg-transparent'
       }`}
     >
       {/* Frozen virtual-screen backdrop (omitted in Live Screen mode so video keeps running!) */}
@@ -426,28 +454,42 @@ export const CaptureOverlay: React.FC = () => {
         </div>
       )}
 
-      {/* Clear Cutout Selection Highlight using huge box-shadow scrim */}
+      {/* Capture-mode dimming around the selection. Four plain panels instead of a giant
+          box-shadow: same look, but cheap to repaint while the rectangle is dragged. */}
       {selection && selection.w > 2 && selection.h > 2 && (
-        <div
-          style={{
-            left: selection.x,
-            top: selection.y,
-            width: selection.w,
-            height: selection.h,
-            boxShadow: isFrozen
-              ? '0 0 0 99999px rgba(8, 10, 16, 0.56)'
-              : '0 0 0 99999px rgba(8, 10, 16, 0.28)',
-          }}
-          className="pointer-events-none absolute z-10 rounded-md border-2 border-indigo-400 ring-2 ring-indigo-500/40"
-        >
-          {/* Selection dimensions badge */}
+        <>
+          {(() => {
+            const dim = isFrozen ? 'rgba(8, 10, 16, 0.56)' : 'rgba(8, 10, 16, 0.28)';
+            const bottomY = selection.y + selection.h;
+            const rightX = selection.x + selection.w;
+            const panel = 'pointer-events-none absolute z-10';
+            return (
+              <>
+                <div className={panel} style={{ left: 0, top: 0, right: 0, height: selection.y, background: dim }} />
+                <div className={panel} style={{ left: 0, top: bottomY, right: 0, bottom: 0, background: dim }} />
+                <div className={panel} style={{ left: 0, top: selection.y, width: selection.x, height: selection.h, background: dim }} />
+                <div className={panel} style={{ left: rightX, top: selection.y, right: 0, height: selection.h, background: dim }} />
+              </>
+            );
+          })()}
           <div
-            dir="ltr"
-            className="absolute -top-7 left-0 rounded-md bg-indigo-600 px-2 py-0.5 font-mono text-[11px] font-medium text-white shadow"
+            style={{
+              left: selection.x,
+              top: selection.y,
+              width: selection.w,
+              height: selection.h,
+            }}
+            className="pointer-events-none absolute z-10 rounded-md border-2 border-indigo-400 ring-2 ring-indigo-500/40"
           >
-            {Math.round(selection.w)} × {Math.round(selection.h)}
+            {/* Selection dimensions badge */}
+            <div
+              dir="ltr"
+              className="absolute -top-7 left-0 rounded-md bg-indigo-600 px-2 py-0.5 font-mono text-[11px] font-medium text-white shadow"
+            >
+              {Math.round(selection.w)} × {Math.round(selection.h)}
+            </div>
           </div>
-        </div>
+        </>
       )}
 
       {/* Cursor-Anchored Floating Quick Action Menu (Ultra-forgiving Pen/Touch/Mouse taps) */}

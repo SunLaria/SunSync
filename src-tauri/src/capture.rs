@@ -67,6 +67,18 @@ pub struct CaptureSessionPayload {
     pub frozen: bool,
     pub bounds: VirtualScreenBounds,
     pub monitors: Vec<MonitorRect>,
+    /// Lets the overlay match a late-arriving preview to the capture it belongs to.
+    #[serde(default)]
+    pub session_id: u64,
+}
+
+/// Sent separately (after the overlay is already visible) once the frozen backdrop is encoded.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturePreviewPayload {
+    pub session_id: u64,
+    pub preview_base64: String,
+    pub preview_mime: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,10 +124,33 @@ pub fn capture_virtual_screen() -> Result<CapturedVirtualScreen, String> {
     let mut max_x = i32::MIN;
     let mut max_y = i32::MIN;
 
-    for mon in raw_monitors {
-        let img = mon
-            .capture_image()
-            .map_err(|e| format!("Failed to capture monitor '{}': {e}", mon.name()))?;
+    // Grab every monitor at the same time: the GDI copy of each screen is the slowest step and
+    // the monitors are independent (this also makes the frozen frames more simultaneous).
+    // The monitor holds a raw HMONITOR handle (process-global, valid on any thread), so it is
+    // not auto-Send; every capture builds its own device context.
+    struct SharedMonitor<'a>(&'a Monitor);
+    unsafe impl Send for SharedMonitor<'_> {}
+
+    let grabbed: Vec<Result<RgbaImage, String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = raw_monitors
+            .iter()
+            .map(|mon| {
+                let shared = SharedMonitor(mon);
+                scope.spawn(move || {
+                    let shared = shared; // move the whole wrapper, not just its field
+                    shared.0.capture_image()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| Err("capture thread panicked".to_string())))
+            .collect()
+    });
+
+    for (mon, img) in raw_monitors.into_iter().zip(grabbed) {
+        let img =
+            img.map_err(|e| format!("Failed to capture monitor '{}': {e}", mon.name()))?;
         let x = mon.x();
         let y = mon.y();
         #[cfg(target_os = "macos")]
@@ -309,33 +344,22 @@ pub fn get_virtual_screen_layout() -> Result<(VirtualScreenBounds, Vec<MonitorRe
     Ok((bounds, monitors_meta))
 }
 
-/// Builds the frozen backdrop payload for the Region Select overlay window
-/// without cloning the full uncompressed multi-monitor RGBA buffer.
-pub fn build_overlay_preview(captured: &CapturedVirtualScreen) -> Result<CaptureSessionPayload, String> {
-    let (w, h) = captured.image.dimensions();
+/// Encodes the frozen-backdrop preview (downscaled to at most 2560px, JPEG) for the overlay.
+/// The box-filter `thumbnail` is several times faster than a Triangle resize on a multi-monitor
+/// canvas; this image is only a dimmed backdrop (the real crop always comes from the full-res
+/// capture kept in memory).
+pub fn encode_preview(image: &RgbaImage) -> Result<ProcessedScreenshot, String> {
+    let (w, h) = image.dimensions();
     let max_dim: u32 = 2560;
     let preview_dyn = if w > max_dim || h > max_dim {
         let scale = (max_dim as f64 / w as f64).min(max_dim as f64 / h as f64);
         let nw = ((w as f64 * scale).round() as u32).max(1);
         let nh = ((h as f64 * scale).round() as u32).max(1);
-        let resized = image::imageops::resize(
-            &captured.image,
-            nw,
-            nh,
-            image::imageops::FilterType::Triangle,
-        );
-        DynamicImage::ImageRgba8(resized)
+        DynamicImage::ImageRgba8(imageops::thumbnail(image, nw, nh))
     } else {
-        DynamicImage::ImageRgba8(captured.image.clone())
+        DynamicImage::ImageRgba8(image.clone())
     };
-    let preview = compress_in_memory(preview_dyn, max_dim, 88)?;
-    Ok(CaptureSessionPayload {
-        preview_base64: Some(preview.data_base64),
-        preview_mime: Some(preview.mime_type),
-        frozen: true,
-        bounds: captured.bounds,
-        monitors: captured.monitors.clone(),
-    })
+    compress_in_memory(preview_dyn, max_dim, 85)
 }
 
 /// Crops a normalized region from the virtual screen in memory at full lossless resolution.
