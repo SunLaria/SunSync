@@ -222,12 +222,13 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
   },
   gemini_cli: {
     id: 'gemini_cli',
-    name: 'Google subscription (via Antigravity CLI)',
-    shortName: 'Antigravity CLI',
+    name: 'Gemini — Google subscription (via CLI)',
+    shortName: 'Gemini CLI',
     requiresKey: false,
     isLocal: false,
     cli: 'agy',
-    cliSetup: 'Antigravity IDE includes the CLI  →  run: agy login  (sign in with Google)',
+    // Google's own CLI for personal accounts is now `agy`; the old npm `gemini` is rejected for them
+    cliSetup: 'Google CLI (agy, comes with Antigravity IDE)  →  run: agy login  (sign in with Google)',
     // Hydrogen is the fast "flash" tier; the full list (Neon, Carbon, Claude…) is read from the CLI
     defaultModel: 'gemini-4-hydrogen-medium',
     models: [
