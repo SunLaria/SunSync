@@ -70,6 +70,9 @@ pub struct CaptureSessionPayload {
     /// Lets the overlay match a late-arriving preview to the capture it belongs to.
     #[serde(default)]
     pub session_id: u64,
+    /// Pointer position (physical px, virtual-screen coordinates) when the capture started.
+    #[serde(default)]
+    pub cursor: Option<(f64, f64)>,
 }
 
 /// Sent separately (after the overlay is already visible) once the frozen backdrop is encoded.

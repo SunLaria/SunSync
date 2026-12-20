@@ -1097,6 +1097,53 @@ export const SettingsModal: React.FC = () => {
               document.body
             )}
 
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleTestConnection}
+                  disabled={testState.loading}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-accent/50 bg-accent-soft px-3.5 py-2 font-medium text-accent transition hover:bg-accent hover:text-white disabled:opacity-50"
+                >
+                  {testState.loading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>{s.testConnection}</span>
+                </button>
+                {testState.loading && (
+                  <button
+                    type="button"
+                    onClick={handleCancelTest}
+                    className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 font-medium text-rose-300 transition hover:bg-rose-500 hover:text-white"
+                  >
+                    {isHe ? 'ביטול' : 'Cancel'}
+                  </button>
+                )}
+              </div>
+              {testState.msg && (
+                <div
+                  className={`flex items-center gap-1 text-[11px] ${
+                    testState.loading
+                      ? 'text-accent'
+                      : testState.ok
+                        ? 'text-emerald-400'
+                        : 'text-rose-400'
+                  }`}
+                >
+                  {testState.loading ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  ) : testState.ok ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <XCircle className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="line-clamp-2">{testState.msg}</span>
+                </div>
+              )}
+            </div>
+
             {selectedIsConfigured ? (
               <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
                 <div className="flex items-center justify-between">
@@ -1488,53 +1535,6 @@ export const SettingsModal: React.FC = () => {
                 </p>
               </div>
             )}
-
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleTestConnection}
-                  disabled={testState.loading}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-accent/50 bg-accent-soft px-3.5 py-2 font-medium text-accent transition hover:bg-accent hover:text-white disabled:opacity-50"
-                >
-                  {testState.loading ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  )}
-                  <span>{s.testConnection}</span>
-                </button>
-                {testState.loading && (
-                  <button
-                    type="button"
-                    onClick={handleCancelTest}
-                    className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 font-medium text-rose-300 transition hover:bg-rose-500 hover:text-white"
-                  >
-                    {isHe ? 'ביטול' : 'Cancel'}
-                  </button>
-                )}
-              </div>
-              {testState.msg && (
-                <div
-                  className={`flex items-center gap-1 text-[11px] ${
-                    testState.loading
-                      ? 'text-accent'
-                      : testState.ok
-                        ? 'text-emerald-400'
-                        : 'text-rose-400'
-                  }`}
-                >
-                  {testState.loading ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                  ) : testState.ok ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <XCircle className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span className="line-clamp-2">{testState.msg}</span>
-                </div>
-              )}
-            </div>
 
             <TokenBudgetCard selectedProvider={selectedProvider} isHe={isHe} />
           </>

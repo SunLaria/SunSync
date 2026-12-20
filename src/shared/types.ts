@@ -81,6 +81,8 @@ export interface CaptureSessionPayload {
   monitors: MonitorRect[];
   /** Matches a late-arriving backdrop (capture-preview-ready) to its capture. */
   sessionId?: number;
+  /** Pointer position (physical px, virtual-screen coordinates) at capture start. */
+  cursor?: [number, number] | null;
 }
 
 export interface CapturePreviewPayload {

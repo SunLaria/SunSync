@@ -340,6 +340,7 @@ pub async fn start_region_capture(
             bounds,
             monitors: captured.monitors.clone(),
             session_id,
+            cursor: app.cursor_position().ok().map(|p| (p.x, p.y)),
         };
         {
             let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
@@ -363,6 +364,7 @@ pub async fn start_region_capture(
             bounds,
             monitors,
             session_id,
+            cursor: app.cursor_position().ok().map(|p| (p.x, p.y)),
         };
         (bounds, payload)
     };

@@ -62,6 +62,8 @@ export const CaptureOverlay: React.FC = () => {
   const [menuVisible, setMenuVisible] = useState(false);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  // Monitor (by id) that currently hosts the instruction pill; follows the pointer across screens
+  const [pillMonitorId, setPillMonitorId] = useState<number | null>(null);
   const pendingSelRef = useRef<Rect | null>(null);
   const rafRef = useRef<number | null>(null);
   // Prevents double-dispatch while letting forgiving onPointerDown fire immediately on loose stylus/pen taps
@@ -194,6 +196,20 @@ export const CaptureOverlay: React.FC = () => {
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragging && session && session.bounds.width > 0 && session.monitors.length > 1) {
+      // Cheap hit-test (state only changes when the pointer crosses to another monitor)
+      const rectC = containerRef.current?.getBoundingClientRect();
+      if (rectC) {
+        const sx = session.bounds.width / rectC.width;
+        const sy = session.bounds.height / rectC.height;
+        const px = session.bounds.x + (e.clientX - rectC.left) * sx;
+        const py = session.bounds.y + (e.clientY - rectC.top) * sy;
+        const hit = session.monitors.find(
+          (m) => px >= m.x && px < m.x + m.width && py >= m.y && py < m.y + m.height
+        );
+        if (hit && hit.id !== pillMonitorId) setPillMonitorId(hit.id);
+      }
+    }
     if (!dragging || !startPt) return;
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -396,6 +412,29 @@ export const CaptureOverlay: React.FC = () => {
     defaultCaptureAction !== 'menu'
       ? quickActions.find((qa) => qa.id === defaultCaptureAction) ?? null
       : null;
+  // Center the instruction pill on one monitor (pointer's monitor, else primary) instead of the
+  // middle of the whole multi-monitor canvas, which can land off-center on a single screen.
+  const cursorMon = session.cursor
+    ? session.monitors.find(
+        (m) =>
+          session.cursor![0] >= m.x &&
+          session.cursor![0] < m.x + m.width &&
+          session.cursor![1] >= m.y &&
+          session.cursor![1] < m.y + m.height
+      )
+    : undefined;
+  const pillMon =
+    session.monitors.find((m) => m.id === pillMonitorId) ??
+    cursorMon ??
+    session.monitors.find((m) => m.isPrimary) ??
+    session.monitors[0];
+  const pillStyle: React.CSSProperties =
+    pillMon && session.bounds.width > 0 && session.bounds.height > 0
+      ? {
+          left: `${((pillMon.x + pillMon.width / 2 - session.bounds.x) / session.bounds.width) * 100}%`,
+          top: `calc(${((pillMon.y - session.bounds.y) / session.bounds.height) * 100}% + 20px)`,
+        }
+      : { left: '50%', top: '20px' };
   const previewUrl =
     session?.previewBase64 && session?.previewMime
       ? `data:${session.previewMime};base64,${session.previewBase64}`
@@ -435,7 +474,8 @@ export const CaptureOverlay: React.FC = () => {
       {!menuVisible && (
         <div
           dir={t.dir}
-          className="pointer-events-none fixed left-1/2 top-5 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-slate-950/85 px-4 py-2 text-xs font-medium text-slate-100 shadow-2xl backdrop-blur-md"
+          style={pillStyle}
+          className="pointer-events-none fixed z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/15 bg-slate-950/85 px-4 py-2 text-xs font-medium text-slate-100 shadow-2xl backdrop-blur-md"
         >
           <span>{ov.dragHint}</span>
           {activeAutoAction && (
