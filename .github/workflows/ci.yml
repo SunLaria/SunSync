@@ -1,8 +1,9 @@
 name: SunSync CI
 
 on:
+  workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'testing/**']
   pull_request:
     branches: [main]
 
@@ -93,3 +94,37 @@ jobs:
             if (-not (Test-Path $f)) { throw "Missing expected artifact: $f" }
           }
           Get-Content release/checksums.sha256
+
+  macos-build:
+    name: macOS Build (universal DMG)
+    runs-on: macos-latest
+    needs: frontend-and-rust-tests
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Package universal DMG
+        run: ./scripts/package-release-mac.sh
+
+      - name: Rust unit tests (macOS)
+        run: cargo test --lib --manifest-path src-tauri/Cargo.toml
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SunSync-macOS
+          path: release-mac/*

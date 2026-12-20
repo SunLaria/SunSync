@@ -97,8 +97,10 @@ pub fn set_exclude_from_capture(window: &WebviewWindow, exclude: bool) -> Result
 
     #[cfg(not(windows))]
     {
-        let _ = (window, exclude);
-        Ok(())
+        // macOS: NSWindow.sharingType = none (hidden from screen sharing / recordings)
+        window
+            .set_content_protected(exclude)
+            .map_err(|e| format!("set_content_protected failed: {e}"))
     }
 }
 
@@ -767,6 +769,8 @@ pub fn force_show_above_fullscreen(window: &WebviewWindow, allow_steal_focus: bo
 
     #[cfg(not(windows))]
     {
+        // Follow the user into full-screen app Spaces (needs the Accessory activation policy)
+        let _ = window.set_visible_on_all_workspaces(true);
         let _ = window.set_always_on_top(true);
         let _ = window.show();
         if allow_steal_focus {
@@ -831,7 +835,16 @@ pub fn position_overlay_on_virtual_screen(
         }
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        // On macOS the layout is in points (logical units), not physical pixels
+        let _ = window.set_visible_on_all_workspaces(true);
+        let _ = window.set_position(tauri::LogicalPosition::new(bounds.x as f64, bounds.y as f64));
+        let _ = window.set_size(tauri::LogicalSize::new(bounds.width as f64, target_h as f64));
+        let _ = window.set_always_on_top(true);
+        let _ = window.show();
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = window.set_position(PhysicalPosition::new(bounds.x, bounds.y));
         let _ = window.set_size(PhysicalSize::new(bounds.width, target_h));
@@ -857,6 +870,7 @@ pub fn show_viewer_window(window: &WebviewWindow) {
     }
     #[cfg(not(windows))]
     {
+        let _ = window.set_visible_on_all_workspaces(true);
         let _ = window.set_always_on_top(true);
         let _ = window.show();
     }

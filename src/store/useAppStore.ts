@@ -398,7 +398,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   refreshConfiguredProviders: async () => {
-    const [hasGemini, hasOpenAI, hasAnthropic, hasOpenRouter, hasDeepSeek, googleAuth] =
+    const [hasGemini, hasOpenAI, hasAnthropic, hasOpenRouter, hasDeepSeek, googleAuth, claudeCli] =
       await Promise.all([
         tauriApi.hasSecret('gemini_api_key').catch(() => false),
         tauriApi.hasSecret('openai_api_key').catch(() => false),
@@ -406,6 +406,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         tauriApi.hasSecret('openrouter_api_key').catch(() => false),
         tauriApi.hasSecret('deepseek_api_key').catch(() => false),
         tauriApi.googleOAuthStatus().catch(() => get().googleAuth),
+        tauriApi.cliDetect('claude').catch(() => ({ found: false })),
       ]);
 
     const dyn = get().dynamicModels;
@@ -418,6 +419,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (hasDeepSeek) configured.push('deepseek');
     if ((dyn.ollama?.length ?? 0) > 0) configured.push('ollama');
     if ((dyn.lmstudio?.length ?? 0) > 0) configured.push('lmstudio');
+    if (claudeCli.found) configured.push('claude_cli');
 
     set({ configuredProviders: configured, googleAuth });
   },

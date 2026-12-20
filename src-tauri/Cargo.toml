@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
@@ -30,9 +30,6 @@ anyhow = "1"
 
 # Local SQLite database (bundled for zero external DLL dependencies / portable builds)
 rusqlite = { version = "0.32", features = ["bundled"] }
-
-# Windows Credential Manager secure storage
-keyring = { version = "3", features = ["windows-native"] }
 
 # DPI-aware multi-monitor capture & fast in-memory image processing
 xcap = "0.2"
@@ -73,6 +70,16 @@ windows = { version = "0.58", features = [
     "Win32_System_DataExchange",
     "Win32_System_Memory",
 ] }
+
+# Secure secret storage: Windows Credential Manager / macOS Keychain
+# (without a platform feature keyring silently falls back to a non-persistent mock store)
+[target.'cfg(windows)'.dependencies.keyring]
+version = "3"
+features = ["windows-native"]
+
+[target.'cfg(target_os = "macos")'.dependencies.keyring]
+version = "3"
+features = ["apple-native"]
 
 [profile.release]
 panic = "abort"

@@ -94,7 +94,12 @@ fn show_save_dialog(owner: isize, default_name: &str) -> Option<PathBuf> {
     (!chosen.trim().is_empty()).then(|| PathBuf::from(chosen))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn show_save_dialog(_owner: isize, default_name: &str) -> Option<PathBuf> {
+    crate::mac_utils::save_dialog(default_name)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn show_save_dialog(_owner: isize, _default_name: &str) -> Option<PathBuf> {
     None
 }
@@ -311,7 +316,7 @@ async fn print_to_pdf(window: &WebviewWindow, path: &Path) -> Result<(), String>
 
 #[cfg(not(windows))]
 async fn print_to_pdf(_window: &WebviewWindow, _path: &Path) -> Result<(), String> {
-    Err("PDF export is only supported on Windows".to_string())
+    Err("PDF export is not available on this platform yet (Windows only for now)".to_string())
 }
 
 // ============================================================================

@@ -1,11 +1,14 @@
 mod ai_proxy;
 mod capture;
+mod cli_proxy;
 mod commands;
 mod companion_server;
 mod constants;
 mod db;
 mod diagnostics;
 mod export;
+#[cfg(target_os = "macos")]
+mod mac_utils;
 mod oauth;
 mod pen_utils;
 mod secrets;
@@ -76,6 +79,11 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            // macOS: menu-bar style app (no Dock icon / app switcher entry) so the floating panels
+            // can sit above other apps' full-screen Spaces, like the Windows HUD does.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
             let default_data_dir = app
                 .path()
                 .app_data_dir()
@@ -275,7 +283,14 @@ pub fn run() {
                 .get_setting("toggle_hotkey")
                 .ok()
                 .flatten()
-                .unwrap_or_else(|| "CommandOrControl+Shift+Tab".to_string());
+                .unwrap_or_else(|| {
+                    // Cmd+Shift+Tab is reserved by macOS (app switcher)
+                    if cfg!(target_os = "macos") {
+                        "Control+Shift+Tab".to_string()
+                    } else {
+                        "CommandOrControl+Shift+Tab".to_string()
+                    }
+                });
             if !saved_toggle_hotkey.trim().is_empty() && saved_toggle_hotkey != saved_hotkey {
                 let _ = app.global_shortcut().on_shortcut(
                     saved_toggle_hotkey.as_str(),
@@ -417,6 +432,8 @@ pub fn run() {
             commands::return_to_fullscreen_hud,
             commands::get_keyboard_language,
             commands::cycle_keyboard_language,
+            commands::cli_detect,
+            commands::cli_chat_stream,
             commands::start_windows_voice_typing,
             commands::minimize_main_panel,
             commands::toggle_main_panel,

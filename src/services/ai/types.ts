@@ -59,6 +59,8 @@ export interface ProviderMeta {
   requiresKey: boolean;
   usesGoogleOAuth?: boolean;
   isLocal?: boolean;
+  /** Runs through the user's own signed-in CLI (subscription) instead of an HTTP API. */
+  usesCli?: boolean;
   defaultModel: string;
   /** Ordered strictly by priority: index 0 = best/strongest, last = simplest/most available */
   models: ModelOption[];
@@ -188,6 +190,20 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
       { id: 'llama3.2-vision', label: 'Llama 3.2 Vision', supportsVision: true, badge: '#2 ראייה' },
       { id: 'qwen2.5vl:7b', label: 'Qwen 2.5 VL 7B', supportsVision: true, badge: '#3 מהיר' },
       { id: 'llama3.2', label: 'Llama 3.2', supportsVision: false, badge: '#4 קל' },
+    ],
+  },
+  claude_cli: {
+    id: 'claude_cli',
+    name: 'Claude subscription (via Claude Code CLI)',
+    shortName: 'Claude CLI',
+    requiresKey: false,
+    isLocal: false,
+    usesCli: true,
+    defaultModel: 'sonnet',
+    models: [
+      { id: 'opus', label: 'Claude Opus (latest)', supportsVision: true, badge: '#1 הכי חזק' },
+      { id: 'sonnet', label: 'Claude Sonnet (latest)', supportsVision: true, badge: '#2 מאוזן' },
+      { id: 'haiku', label: 'Claude Haiku (latest)', supportsVision: true, badge: '#3 מהיר' },
     ],
   },
   lmstudio: {

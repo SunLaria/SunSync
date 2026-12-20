@@ -751,6 +751,20 @@ pub async fn ai_proxy_stream(
 }
 
 #[tauri::command]
+pub async fn cli_detect(cli: String) -> Result<crate::cli_proxy::CliStatus, String> {
+    crate::cli_proxy::detect(cli).await
+}
+
+#[tauri::command]
+pub async fn cli_chat_stream(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: crate::cli_proxy::CliChatRequest,
+) -> Result<(), String> {
+    crate::cli_proxy::stream_chat(app, &state, req).await
+}
+
+#[tauri::command]
 pub fn ai_proxy_cancel(state: State<'_, AppState>, request_id: String) {
     ai_proxy::cancel_stream(&state, &request_id);
 }

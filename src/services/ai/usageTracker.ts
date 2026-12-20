@@ -71,7 +71,7 @@ const MODEL_PRICING_PER_1M: Array<{ match: RegExp; input: number; output: number
 ];
 
 export function isFreeOrLocalModel(providerId: ProviderId, model: string): boolean {
-  if (providerId === 'ollama' || providerId === 'lmstudio') return true;
+  if (providerId === 'ollama' || providerId === 'lmstudio' || providerId === 'claude_cli') return true;
   return /:free$|openrouter\/free/i.test(model);
 }
 

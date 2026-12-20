@@ -16,7 +16,8 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "npm run build:all && tauri build",
-    "package:all": "powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1"
+    "package:all": "powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1",
+    "package:mac": "bash scripts/package-release-mac.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",

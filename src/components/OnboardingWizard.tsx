@@ -1,3 +1,4 @@
+import { isMac } from '@shared/platform';
 import React, { useEffect, useRef, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {
@@ -37,7 +38,7 @@ function formatShortcutKeys(shortcut: string): string[] {
     .split('+')
     .map((part) => {
       const p = part.trim();
-      if (p === 'CommandOrControl' || p === 'Ctrl') return 'Ctrl';
+      if (p === 'CommandOrControl' || p === 'Ctrl') return isMac ? '⌘' : 'Ctrl';
       if (p === 'Backquote') return '`';
       if (p === 'Backslash') return '\\';
       return p;
@@ -776,8 +777,8 @@ export const OnboardingWizard: React.FC = () => {
                   <div className="flex flex-wrap gap-1.5">
                     {(
                       [
-                        { label: 'Ctrl + Shift + `', value: 'CommandOrControl+Shift+Backquote' },
-                        { label: 'Ctrl + Shift + \\', value: 'CommandOrControl+Shift+Backslash' },
+                        { label: `${isMac ? '⌘' : 'Ctrl'} + Shift + \``, value: 'CommandOrControl+Shift+Backquote' },
+                        { label: `${isMac ? '⌘' : 'Ctrl'} + Shift + \\`, value: 'CommandOrControl+Shift+Backslash' },
                         { label: 'Alt + Shift + S', value: 'Alt+Shift+S' },
                       ] as const
                     ).map((preset) => (

@@ -166,6 +166,19 @@ export const tauriApi = {
   // CORS-free AI proxy
   aiProxyRequest: (req: ProxyRequestPayload) => invoke<ProxySimpleResponse>('ai_proxy_request', { req }),
   aiProxyStream: (req: ProxyRequestPayload) => invoke<void>('ai_proxy_stream', { req }),
+  cliDetect: (cli: string): Promise<{ found: boolean; path: string | null; version: string | null }> =>
+    isTauriRuntime()
+      ? invoke('cli_detect', { cli })
+      : Promise.resolve({ found: false, path: null, version: null }),
+  cliChatStream: (req: {
+    requestId: string;
+    cli: string;
+    model?: string;
+    systemPrompt: string;
+    prompt: string;
+    images: Array<{ mimeType: string; dataBase64: string }>;
+    timeoutMs?: number;
+  }) => invoke<void>('cli_chat_stream', { req }),
   aiProxyCancel: (requestId: string) => invoke<void>('ai_proxy_cancel', { requestId }),
 
   // SQLite DB

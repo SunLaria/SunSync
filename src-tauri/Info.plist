@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>SunSync captures the part of the screen you select so the AI can answer questions about it.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>SunSync can share your chat with your phone over the local Wi-Fi (optional Companion feature).</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>SunSync uses system dialogs to save exported files and copy images to the clipboard.</string>
+</dict>
+</plist>

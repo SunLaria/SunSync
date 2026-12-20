@@ -393,6 +393,8 @@ export async function discoverModelsForProvider(
     case 'lmstudio': {
       return fetchLMStudioModels(settings.lmStudioBaseUrl, signal);
     }
+    case 'claude_cli':
+      return []; // fixed aliases (opus / sonnet / haiku) always resolve to the latest model
   }
 }
 

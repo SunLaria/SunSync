@@ -6,7 +6,8 @@ export type ProviderId =
   | 'openrouter'
   | 'deepseek'
   | 'ollama'
-  | 'lmstudio';
+  | 'lmstudio'
+  | 'claude_cli';
 
 export type CompanionPcBehavior = 'both' | 'companion_only' | 'ask';
 export type PanelDockPosition = 'left' | 'center' | 'right';

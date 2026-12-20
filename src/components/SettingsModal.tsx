@@ -1,3 +1,4 @@
+import { isMac } from '@shared/platform';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -768,6 +769,7 @@ export const SettingsModal: React.FC = () => {
             'deepseek',
             'ollama',
             'lmstudio',
+            'claude_cli',
           ];
 
           const selectGoogleMode = (mode: 'apikey' | 'oauth') => {
@@ -1200,6 +1202,19 @@ export const SettingsModal: React.FC = () => {
               </div>
             )}
 
+            {activeMeta.usesCli && (
+              <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+                <label className="font-semibold text-ink">
+                  {isHe ? 'מנוי Claude דרך Claude Code' : 'Claude subscription via Claude Code'}
+                </label>
+                <p className="text-[11px] leading-relaxed text-ink-secondary">
+                  {isHe
+                    ? 'משתמש ב-CLI של Claude Code שכבר מחובר אצלך (המנוי נשאר ב-CLI, SunSync לא רואה סיסמאות או טוקנים). התקן את Claude Code, הרץ claude פעם אחת בטרמינל והתחבר. אחר כך לחץ "בדוק חיבור" למעלה. בדוק שהשימוש תואם לתנאי המנוי שלך.'
+                    : 'Uses the Claude Code CLI you are already signed in to (the subscription stays inside the CLI; SunSync never sees passwords or tokens). Install Claude Code, run "claude" once in a terminal and sign in, then click Test connection above. Check that this use fits your plan\'s terms.'}
+                </p>
+              </div>
+            )}
+
             {activeMeta.isLocal && (
               <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
                 <label className="font-semibold text-ink">{s.localServerLabel}</label>
@@ -1379,8 +1394,8 @@ export const SettingsModal: React.FC = () => {
               <div className="flex flex-wrap gap-1.5 pt-0.5">
                 {(
                   [
-                    { label: 'Ctrl + Shift + `', value: 'CommandOrControl+Shift+Backquote' },
-                    { label: 'Ctrl + Shift + \\', value: 'CommandOrControl+Shift+Backslash' },
+                    { label: `${isMac ? '⌘' : 'Ctrl'} + Shift + \``, value: 'CommandOrControl+Shift+Backquote' },
+                    { label: `${isMac ? '⌘' : 'Ctrl'} + Shift + \\`, value: 'CommandOrControl+Shift+Backslash' },
                     { label: 'Alt + Shift + S', value: 'Alt+Shift+S' },
                   ] as const
                 ).map((preset) => (
@@ -1415,9 +1430,9 @@ export const SettingsModal: React.FC = () => {
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
                   {(
                     [
-                      { label: 'Ctrl + Shift + Tab', value: 'CommandOrControl+Shift+Tab' },
-                      { label: 'Ctrl + Alt + S', value: 'CommandOrControl+Alt+S' },
-                      { label: 'Ctrl + Alt + `', value: 'CommandOrControl+Alt+Backquote' },
+                      { label: `${isMac ? '⌘' : 'Ctrl'} + Shift + Tab`, value: 'CommandOrControl+Shift+Tab' },
+                      { label: `${isMac ? '⌘' : 'Ctrl'} + Alt + S`, value: 'CommandOrControl+Alt+S' },
+                      { label: `${isMac ? '⌘' : 'Ctrl'} + Alt + \``, value: 'CommandOrControl+Alt+Backquote' },
                     ] as const
                   ).map((preset) => (
                     <button

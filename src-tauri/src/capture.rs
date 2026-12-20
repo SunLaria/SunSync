@@ -58,6 +58,9 @@ pub fn capture_virtual_screen() -> Result<CapturedVirtualScreen, String> {
     struct CapturedMon {
         rect: MonitorRect,
         img: RgbaImage,
+        /// Pixels per layout unit: 1.0 on Windows (layout is physical pixels); the Retina
+        /// factor on macOS (layout is in points while captured images are in pixels).
+        px_per_unit: f64,
     }
 
     let mut captured: Vec<CapturedMon> = Vec::with_capacity(raw_monitors.len());
@@ -72,8 +75,14 @@ pub fn capture_virtual_screen() -> Result<CapturedVirtualScreen, String> {
             .map_err(|e| format!("Failed to capture monitor '{}': {e}", mon.name()))?;
         let x = mon.x();
         let y = mon.y();
-        let width = img.width();
-        let height = img.height();
+        #[cfg(target_os = "macos")]
+        let (width, height, px_per_unit) = {
+            let w = mon.width().max(1);
+            let h = mon.height().max(1);
+            (w, h, (img.width() as f64 / w as f64).max(1.0))
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (width, height, px_per_unit) = (img.width(), img.height(), 1.0f64);
 
         min_x = min_x.min(x);
         min_y = min_y.min(y);
@@ -92,18 +101,31 @@ pub fn capture_virtual_screen() -> Result<CapturedVirtualScreen, String> {
                 is_primary: mon.is_primary(),
             },
             img,
+            px_per_unit,
         });
     }
 
     let total_w = (max_x - min_x).max(1) as u32;
     let total_h = (max_y - min_y).max(1) as u32;
-    let mut canvas = RgbaImage::from_pixel(total_w, total_h, image::Rgba([10, 12, 16, 255]));
+    // Canvas resolution: the sharpest monitor wins (always 1.0 on Windows)
+    let canvas_scale = captured.iter().map(|c| c.px_per_unit).fold(1.0f64, f64::max);
+    let canvas_w = ((total_w as f64) * canvas_scale).round().max(1.0) as u32;
+    let canvas_h = ((total_h as f64) * canvas_scale).round().max(1.0) as u32;
+    let mut canvas = RgbaImage::from_pixel(canvas_w, canvas_h, image::Rgba([10, 12, 16, 255]));
 
     let mut monitors_meta = Vec::with_capacity(captured.len());
     for item in captured {
-        let offset_x = (item.rect.x - min_x) as i64;
-        let offset_y = (item.rect.y - min_y) as i64;
-        imageops::replace(&mut canvas, &item.img, offset_x, offset_y);
+        let offset_x = ((item.rect.x - min_x) as f64 * canvas_scale).round() as i64;
+        let offset_y = ((item.rect.y - min_y) as f64 * canvas_scale).round() as i64;
+        let target_w = ((item.rect.width as f64) * canvas_scale).round().max(1.0) as u32;
+        let target_h = ((item.rect.height as f64) * canvas_scale).round().max(1.0) as u32;
+        if item.img.width() != target_w || item.img.height() != target_h {
+            let resized =
+                imageops::resize(&item.img, target_w, target_h, imageops::FilterType::Triangle);
+            imageops::replace(&mut canvas, &resized, offset_x, offset_y);
+        } else {
+            imageops::replace(&mut canvas, &item.img, offset_x, offset_y);
+        }
         monitors_meta.push(item.rect);
     }
 
@@ -391,10 +413,14 @@ pub fn copy_rgba_to_windows_clipboard(img: &RgbaImage) -> Result<(), String> {
             res
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        crate::mac_utils::copy_image_to_clipboard(img)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = img;
-        Err("Clipboard image copy is only supported on Windows".to_string())
+        Err("Clipboard image copy is only supported on Windows and macOS".to_string())
     }
 }
 
@@ -475,10 +501,31 @@ pub fn save_rgba_with_dialog(img: &RgbaImage) -> Result<Option<String>, String> 
 
         Ok(Some(saved_path))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let timestamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+        let default_name = format!("SunSync_{timestamp}.png");
+        let Some(path) = crate::mac_utils::save_dialog(&default_name) else {
+            return Ok(None);
+        };
+        let lower = path.to_string_lossy().to_ascii_lowercase();
+        if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+            let rgb = DynamicImage::ImageRgba8(img.clone()).to_rgb8();
+            let mut file = std::fs::File::create(&path)
+                .map_err(|e| format!("Failed creating image file: {e}"))?;
+            JpegEncoder::new_with_quality(&mut file, 92)
+                .encode_image(&rgb)
+                .map_err(|e| format!("Failed encoding JPEG file: {e}"))?;
+        } else {
+            img.save(&path)
+                .map_err(|e| format!("Failed saving PNG file: {e}"))?;
+        }
+        Ok(Some(path.to_string_lossy().to_string()))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = img;
-        Err("Save dialog is only supported on Windows".to_string())
+        Err("Save dialog is only supported on Windows and macOS".to_string())
     }
 }
 

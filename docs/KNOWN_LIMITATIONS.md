@@ -7,7 +7,7 @@
 2. **Unsigned Windows Binaries:** No Windows Authenticode code-signing certificate is currently configured. Windows SmartScreen may warn on first launch; verify downloads using `checksums.sha256`.
 
 ### Platform & Hardware
-3. **Windows Only (x64):** Deep Win32 integrations (`WDA_EXCLUDEFROMCAPTURE`, `HWND_TOPMOST` fullscreen detection, Windows Pen digitizer APIs, `SunSyncCapture.exe`, Windows Credential Manager) target Windows 10/11 exclusively.
+3. **Windows first, macOS experimental:** see `docs/MACOS.md` for the macOS port status (untested on hardware, no PDF export yet). Deep Win32 integrations on Windows: Deep Win32 integrations (`WDA_EXCLUDEFROMCAPTURE`, `HWND_TOPMOST` fullscreen detection, Windows Pen digitizer APIs, `SunSyncCapture.exe`, Windows Credential Manager) target Windows 10/11 exclusively.
 4. **DRM-Protected Video Streams:** In Live Screen Capture mode, hardware-protected DRM streams (e.g., Netflix, protected YouTube movies) may render black due to OS/browser HDCP protection; Freeze mode or standard lecture platforms (Zoom, Teams, standard YouTube, PDFs) work normally.
 5. **Local AI Usage Cost Estimates:** Token counts and USD estimates in **Usage & Diagnostics** are conservative local approximations when provider streaming responses do not emit exact `usage` metadata. Local models (Ollama / LM Studio) and `:free` models always report `$0.00`.
 

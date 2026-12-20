@@ -1,3 +1,4 @@
+import { formatAccelerator, isMac } from '@shared/platform';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -826,10 +827,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
             <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-ink-secondary">
               {t.chat.readyDescPrefix}{' '}
               <kbd dir="ltr" className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px]">
-                {settings.hotkey
-                  .replace('CommandOrControl', 'Ctrl')
-                  .replace('Backquote', '`')
-                  .replace('Backslash', '\\')}
+                {formatAccelerator(settings.hotkey)}
               </kbd>{' '}
               {t.chat.readyDescSuffix}
             </p>
@@ -1307,6 +1305,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
               <Paperclip className="h-4 w-4" />
             </button>
 
+            {!isMac && (
             <button
               type="button"
               onClick={handleStartVoiceTyping}
@@ -1319,6 +1318,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
             >
               <Mic className="h-4 w-4" />
             </button>
+          )}
 
             <button
               type="button"
