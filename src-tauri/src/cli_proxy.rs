@@ -243,7 +243,9 @@ async fn run(
 
     let mut cmd = base_command(path);
     cmd.current_dir(work)
-        .args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]);
+        .args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
+        // No MCP connectors, skills or saved sessions: this is a plain, tool-less chat completion
+        .args(["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
     if let Some(model) = req.model.as_deref().filter(|m| !m.trim().is_empty()) {
         if !model
             .chars()
