@@ -1,5 +1,6 @@
 import { isMac } from '@shared/platform';
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -106,6 +107,8 @@ export const SettingsModal: React.FC = () => {
   const [hasKeyMap, setHasKeyMap] = useState<Record<string, boolean>>({});
   const [googleClientSecret, setGoogleClientSecret] = useState('');
   const [googleAuthTab, setGoogleAuthTab] = useState<'apikey' | 'oauth'>('apikey');
+  // "How do you want to connect?" dialog (token vs. subscription) per vendor
+  const [methodVendor, setMethodVendor] = useState<'google' | 'claude' | 'openai' | null>(null);
   const [oauthLoading, setOauthLoading] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
   const [orOAuthLoading, setOrOAuthLoading] = useState(false);
@@ -754,24 +757,76 @@ export const SettingsModal: React.FC = () => {
         {tab === 'providers' && (() => {
           const isGoogleUnified =
             selectedProvider === 'gemini_apikey' || selectedProvider === 'gemini_oauth';
+          const isGoogleAny = isGoogleUnified || selectedProvider === 'gemini_cli';
           const isGoogleActiveInChat =
             settings.activeProvider === 'gemini_apikey' ||
-            settings.activeProvider === 'gemini_oauth';
+            settings.activeProvider === 'gemini_oauth' ||
+            settings.activeProvider === 'gemini_cli';
           const isGoogleConfigured =
-            isProviderConfigured('gemini_apikey') || isProviderConfigured('gemini_oauth');
+            isProviderConfigured('gemini_apikey') ||
+            isProviderConfigured('gemini_oauth') ||
+            isProviderConfigured('gemini_cli');
+
+          // One tile per vendor; the way to connect (token / subscription) is chosen in a dialog.
+          const VENDORS: Record<
+            'google' | 'claude' | 'openai',
+            { title: string; options: Array<{ pid: ProviderId; kind: 'token' | 'oauth' | 'sub' }> }
+          > = {
+            google: {
+              title: 'Google / Gemini',
+              options: [
+                { pid: 'gemini_apikey', kind: 'token' },
+                { pid: 'gemini_oauth', kind: 'oauth' },
+                { pid: 'gemini_cli', kind: 'sub' },
+              ],
+            },
+            claude: {
+              title: 'Claude',
+              options: [
+                { pid: 'anthropic', kind: 'token' },
+                { pid: 'claude_cli', kind: 'sub' },
+              ],
+            },
+            openai: {
+              title: 'ChatGPT / OpenAI',
+              options: [
+                { pid: 'openai', kind: 'token' },
+                { pid: 'codex_cli', kind: 'sub' },
+              ],
+            },
+          };
+          const KIND_TEXT = {
+            token: {
+              he: ['מפתח API (טוקן)', 'מזינים מפתח API ומשלמים לפי שימוש'],
+              en: ['API key (token)', 'Paste an API key, pay per use'],
+            },
+            oauth: {
+              he: ['Google Cloud OAuth', 'התחברות עם חשבון Google Cloud'],
+              en: ['Google Cloud OAuth', 'Sign in with a Google Cloud account'],
+            },
+            sub: {
+              he: ['מנוי (דרך CLI מקומי)', 'משתמש במנוי שלך דרך ה-CLI המחובר, בלי טוקנים'],
+              en: ['Subscription (local CLI)', 'Use your plan through the CLI you are signed in to, no tokens'],
+            },
+          } as const;
+          const vendorOfProvider = (pid: ProviderId): 'google' | 'claude' | 'openai' | null =>
+            (Object.keys(VENDORS) as Array<'google' | 'claude' | 'openai'>).find((v) =>
+              VENDORS[v].options.some((o) => o.pid === pid)
+            ) ?? null;
+          const pickMethod = (pid: ProviderId) => {
+            if (pid === 'gemini_apikey') selectGoogleMode('apikey');
+            else if (pid === 'gemini_oauth') selectGoogleMode('oauth');
+            else selectProviderInSettings(pid);
+            setMethodVendor(null);
+          };
           const selectedIsConfigured = isProviderConfigured(selectedProvider);
           const selectedIsActiveInChat = settings.activeProvider === selectedProvider;
 
           const otherProviderIds: ProviderId[] = [
-            'openai',
-            'anthropic',
             'openrouter',
             'deepseek',
             'ollama',
             'lmstudio',
-            'claude_cli',
-            'codex_cli',
-            'gemini_cli',
           ];
 
           const selectGoogleMode = (mode: 'apikey' | 'oauth') => {
@@ -794,9 +849,9 @@ export const SettingsModal: React.FC = () => {
                 {/* Unified Google / Gemini Hero Tile (API Key + Google Cloud OAuth) */}
                 <button
                   type="button"
-                  onClick={() => selectGoogleMode(googleAuthTab)}
+                  onClick={() => setMethodVendor('google')}
                   className={`col-span-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-start transition ${
-                    isGoogleUnified
+                    isGoogleAny
                       ? 'border-accent bg-accent-soft text-ink ring-1 ring-accent/40'
                       : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
                   }`}
@@ -810,7 +865,7 @@ export const SettingsModal: React.FC = () => {
                       )}
                     </div>
                     <div className="truncate text-[10px] text-ink-muted">
-                      Google AI Studio API Key · Google Cloud OAuth
+                      Google AI Studio API Key · Google Cloud OAuth · {isHe ? 'מנוי' : 'Subscription'}
                     </div>
                   </div>
                   <span
@@ -829,6 +884,44 @@ export const SettingsModal: React.FC = () => {
                         : 'Direct'}
                   </span>
                 </button>
+
+                {(['claude', 'openai'] as const).map((v) => {
+                  const vendor = VENDORS[v];
+                  const selected = vendorOfProvider(selectedProvider) === v;
+                  const activeInChat = vendorOfProvider(settings.activeProvider) === v;
+                  const configured = vendor.options.some((o) => isProviderConfigured(o.pid));
+                  const current = vendor.options.find((o) => o.pid === selectedProvider);
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setMethodVendor(v)}
+                      className={`rounded-xl border px-2.5 py-2 text-start transition ${
+                        selected
+                          ? 'border-accent bg-accent-soft text-ink ring-1 ring-accent/40'
+                          : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold text-ink">{vendor.title}</span>
+                        {activeInChat ? (
+                          <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-medium text-emerald-400">
+                            {isHe ? 'פעיל' : 'Active'}
+                          </span>
+                        ) : (
+                          configured && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                        )}
+                      </div>
+                      <div className="truncate text-[10px] text-ink-muted">
+                        {selected && current
+                          ? KIND_TEXT[current.kind][isHe ? 'he' : 'en'][0]
+                          : isHe
+                            ? 'טוקן · מנוי'
+                            : 'Token · Subscription'}
+                      </div>
+                    </button>
+                  );
+                })}
 
                 {otherProviderIds.map((pid) => {
                   const meta = PROVIDER_CATALOG[pid];
@@ -862,6 +955,64 @@ export const SettingsModal: React.FC = () => {
                 })}
               </div>
             </div>
+
+            {methodVendor && createPortal(
+              <div
+                dir={isHe ? 'rtl' : 'ltr'}
+                className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+                role="dialog"
+                aria-modal="true"
+                onClick={() => setMethodVendor(null)}
+              >
+                <div
+                  className="w-full max-w-sm space-y-2.5 rounded-2xl border border-black/10 bg-white p-4 text-slate-900 shadow-2xl dark:border-white/15 dark:bg-[#12151f] dark:text-slate-100"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="font-semibold">
+                      {VENDORS[methodVendor].title} —{' '}
+                      {isHe ? 'איך להתחבר?' : 'How do you want to connect?'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setMethodVendor(null)}
+                      className="rounded-lg px-2 py-0.5 text-slate-400 hover:text-slate-100"
+                      aria-label={isHe ? 'סגור' : 'Close'}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  {VENDORS[methodVendor].options.map((o) => {
+                    const text = KIND_TEXT[o.kind][isHe ? 'he' : 'en'];
+                    const isCurrent = selectedProvider === o.pid;
+                    const ok = isProviderConfigured(o.pid);
+                    return (
+                      <button
+                        key={o.pid}
+                        type="button"
+                        onClick={() => pickMethod(o.pid)}
+                        className={`w-full rounded-xl border px-3 py-2.5 text-start transition ${
+                          isCurrent
+                            ? 'border-accent bg-indigo-500/15 ring-1 ring-accent/40'
+                            : 'border-black/10 bg-slate-50 hover:border-accent/60 dark:border-white/10 dark:bg-[#1a1e2b]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold">{text[0]}</span>
+                          {ok && (
+                            <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-medium text-emerald-400">
+                              {isHe ? 'מחובר' : 'Connected'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400">{text[1]}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>,
+              document.body
+            )}
 
             {selectedIsConfigured ? (
               <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
