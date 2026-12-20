@@ -63,6 +63,8 @@ export interface ProviderMeta {
   cli?: 'claude' | 'codex' | 'agy';
   /** One-line install/sign-in instructions shown in Settings. */
   cliSetup?: string;
+  /** The same instructions as copyable commands. install may be absent (comes with another app). */
+  cliCommands?: { install?: string; login: string };
   defaultModel: string;
   /** Ordered strictly by priority: index 0 = best/strongest, last = simplest/most available */
   models: ModelOption[];
@@ -201,6 +203,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
     requiresKey: false,
     isLocal: false,
     cli: 'claude',
+    cliCommands: { install: 'npm i -g @anthropic-ai/claude-code', login: 'claude' },
     cliSetup: 'npm i -g @anthropic-ai/claude-code  →  run: claude  (sign in once)',
     defaultModel: 'sonnet',
     models: [
@@ -216,6 +219,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
     requiresKey: false,
     isLocal: false,
     cli: 'codex',
+    cliCommands: { install: 'npm i -g @openai/codex', login: 'codex login' },
     cliSetup: 'npm i -g @openai/codex  →  run: codex login  (sign in with ChatGPT)',
     defaultModel: 'default',
     models: [{ id: 'default', label: 'Codex default (your ChatGPT plan)', supportsVision: true, badge: '#1' }],
@@ -228,6 +232,7 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
     isLocal: false,
     cli: 'agy',
     // Google's own CLI for personal accounts is now `agy`; the old npm `gemini` is rejected for them
+    cliCommands: { login: 'agy login' },
     cliSetup: 'Google CLI (agy, comes with Antigravity IDE)  →  run: agy login  (sign in with Google)',
     // Hydrogen is the fast "flash" tier; the full list (Neon, Carbon, Claude…) is read from the CLI
     defaultModel: 'gemini-4-hydrogen-medium',

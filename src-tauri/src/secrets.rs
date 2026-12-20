@@ -1,7 +1,18 @@
 use keyring::Entry;
 
-const SERVICE_NAME: &str = "SunSync.Credentials";
-const LEGACY_SERVICE_NAME: &str = "StudyLensAI.Credentials";
+const SERVICE_BASE: &str = "SunSync.Credentials";
+const LEGACY_SERVICE_BASE: &str = "StudyLensAI.Credentials";
+
+/// Optional SUNSYNC_CRED_SUFFIX isolates a throw-away test profile from the real saved keys.
+fn suffix() -> String {
+    std::env::var("SUNSYNC_CRED_SUFFIX").unwrap_or_default()
+}
+fn service_name() -> String {
+    format!("{SERVICE_BASE}{}", suffix())
+}
+fn legacy_service_name() -> String {
+    format!("{LEGACY_SERVICE_BASE}{}", suffix())
+}
 
 /// Allowed secret keys stored in Windows Credential Manager.
 pub fn validate_key(key: &str) -> Result<(), String> {
@@ -30,12 +41,12 @@ pub fn set_secret(key: &str, value: &str) -> Result<(), String> {
     if value.trim().is_empty() {
         return delete_secret(key);
     }
-    let entry = Entry::new(SERVICE_NAME, key).map_err(|e| format!("Keyring init failed: {e}"))?;
+    let entry = Entry::new(&service_name(), key).map_err(|e| format!("Keyring init failed: {e}"))?;
     entry
         .set_password(value)
         .map_err(|e| format!("Failed to store secret '{key}': {e}"))?;
     // Clean up any legacy pre-rebrand entry so it can never resurrect later
-    if let Ok(legacy) = Entry::new(LEGACY_SERVICE_NAME, key) {
+    if let Ok(legacy) = Entry::new(&legacy_service_name(), key) {
         let _ = legacy.delete_credential();
     }
     Ok(())
@@ -43,12 +54,12 @@ pub fn set_secret(key: &str, value: &str) -> Result<(), String> {
 
 pub fn get_secret(key: &str) -> Result<Option<String>, String> {
     validate_key(key)?;
-    let entry = Entry::new(SERVICE_NAME, key).map_err(|e| format!("Keyring init failed: {e}"))?;
+    let entry = Entry::new(&service_name(), key).map_err(|e| format!("Keyring init failed: {e}"))?;
     match entry.get_password() {
         Ok(val) => Ok(Some(val)),
         Err(keyring::Error::NoEntry) => {
             // Backward-compatibility with credentials saved before rebranding to SunSync
-            if let Ok(legacy) = Entry::new(LEGACY_SERVICE_NAME, key) {
+            if let Ok(legacy) = Entry::new(&legacy_service_name(), key) {
                 if let Ok(val) = legacy.get_password() {
                     return Ok(Some(val));
                 }
@@ -61,10 +72,10 @@ pub fn get_secret(key: &str) -> Result<Option<String>, String> {
 
 pub fn delete_secret(key: &str) -> Result<(), String> {
     validate_key(key)?;
-    if let Ok(legacy) = Entry::new(LEGACY_SERVICE_NAME, key) {
+    if let Ok(legacy) = Entry::new(&legacy_service_name(), key) {
         let _ = legacy.delete_credential();
     }
-    let entry = Entry::new(SERVICE_NAME, key).map_err(|e| format!("Keyring init failed: {e}"))?;
+    let entry = Entry::new(&service_name(), key).map_err(|e| format!("Keyring init failed: {e}"))?;
     match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(format!("Failed to delete secret '{key}': {e}")),

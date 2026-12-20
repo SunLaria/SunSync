@@ -1,6 +1,7 @@
 import { isMac } from '@shared/platform';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { CliCommands } from './CliCommands';
 import {
   ArrowLeft,
   ArrowRight,
@@ -108,6 +109,9 @@ export const SettingsModal: React.FC = () => {
   const [googleClientSecret, setGoogleClientSecret] = useState('');
   const [googleAuthTab, setGoogleAuthTab] = useState<'apikey' | 'oauth'>('apikey');
   // "How do you want to connect?" dialog (token vs. subscription) per vendor
+  const [confirmDisconnect, setConfirmDisconnect] = useState<ProviderId | null>(null);
+  const [disconnecting, setDisconnecting] = useState<ProviderId | null>(null);
+  const [disconnectError, setDisconnectError] = useState<string | null>(null);
   const [methodVendor, setMethodVendor] = useState<'google' | 'claude' | 'openai' | null>(null);
   const [oauthLoading, setOauthLoading] = useState(false);
   const [oauthError, setOauthError] = useState<string | null>(null);
@@ -382,9 +386,6 @@ export const SettingsModal: React.FC = () => {
   };
 
   // Disconnect one connection method (delete key / Google sign-out / CLI sign-out)
-  const [confirmDisconnect, setConfirmDisconnect] = useState<ProviderId | null>(null);
-  const [disconnecting, setDisconnecting] = useState<ProviderId | null>(null);
-  const [disconnectError, setDisconnectError] = useState<string | null>(null);
   const disconnectMethod = async (pid: ProviderId) => {
     const meta = PROVIDER_CATALOG[pid];
     setDisconnecting(pid);
@@ -1439,9 +1440,12 @@ export const SettingsModal: React.FC = () => {
                     ? 'משתמש ב-CLI שכבר מחובר אצלך (המנוי נשאר ב-CLI, SunSync לא רואה סיסמאות או טוקנים; ה-CLI רץ בלי כלים ובלי גישה לקבצים שלך). אחרי ההתקנה והתחברות חד-פעמית לחץ "בדוק חיבור" למעלה. בדוק שהשימוש תואם לתנאי המנוי שלך.'
                     : 'Uses the CLI you are already signed in to (the subscription stays inside the CLI; SunSync never sees passwords or tokens, and the CLI runs without tools or access to your files). After installing and signing in once, click Test connection above. Check that this use fits your plan\'s terms.'}
                 </p>
-                <code dir="ltr" className="block rounded-lg bg-surface-subtle px-2 py-1.5 text-[10.5px] text-ink">
-                  {activeMeta.cliSetup}
-                </code>
+                <CliCommands isHe={isHe} steps={[...(activeMeta.cliCommands?.install ? [{ label: (isHe ? 'התקנה' : 'Install'), cmd: activeMeta.cliCommands.install }] : []), { label: (isHe ? 'התחברות' : 'Sign in'), cmd: activeMeta.cliCommands?.login ?? '' }]} />
+                {activeMeta.cli === 'agy' && (
+                  <p className="text-[10px] text-ink-muted">
+                    {isHe ? 'ה-CLI של Google מגיע עם Antigravity IDE.' : 'Google\'s CLI comes with the Antigravity IDE.'}
+                  </p>
+                )}
               </div>
             )}
 

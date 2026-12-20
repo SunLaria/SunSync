@@ -121,9 +121,21 @@ fn install_hint(cli: &str) -> &'static str {
     }
 }
 
+/// Test/QA switch: SUNSYNC_CLI_HOME makes the CLIs see an empty home (no saved logins),
+/// without touching the real accounts.
+fn isolated_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("SUNSYNC_CLI_HOME").map(std::path::PathBuf::from)
+}
+
 fn base_command(path: &Path) -> Command {
     let mut cmd = Command::new(path);
     cmd.kill_on_drop(true);
+    if let Some(h) = isolated_home() {
+        cmd.env("USERPROFILE", &h)
+            .env("HOME", &h)
+            .env("CODEX_HOME", h.join(".codex"))
+            .env("CLAUDE_CONFIG_DIR", h.join(".claude"));
+    }
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     cmd
@@ -236,7 +248,10 @@ async fn login_state(cli: &str, path: &Path) -> Option<bool> {
         "codex" => &["login", "status"],
         // agy has no status command; its login lives in the shared Google credentials file
         "agy" => {
-            let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+            let home = isolated_home()
+                .map(std::ffi::OsString::from)
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .or_else(|| std::env::var_os("HOME"))?;
             return Some(Path::new(&home).join(".gemini").join("oauth_creds.json").exists());
         }
         _ => return None,

@@ -27,10 +27,12 @@ import { fetchOllamaModels } from '@/services/ai/openai';
 import { findBestWorkingModel } from '@/services/ai/registry';
 import { PROVIDER_CATALOG } from '@/services/ai/types';
 import { useAppStore } from '@/store/useAppStore';
+import { CliCommands } from './CliCommands';
 
-type WizardChoice = 'google' | 'ollama' | 'other_api';
+type WizardChoice = 'google' | 'ollama' | 'other_api' | 'subscription';
 type GoogleAuthMode = 'apikey' | 'cloud_oauth';
 
+const SUB_PROVIDERS: ProviderId[] = ['claude_cli', 'codex_cli', 'gemini_cli'];
 const OTHER_PROVIDERS: ProviderId[] = ['openai', 'anthropic', 'openrouter', 'deepseek'];
 
 function formatShortcutKeys(shortcut: string): string[] {
@@ -64,6 +66,7 @@ export const OnboardingWizard: React.FC = () => {
   const [choice, setChoice] = useState<WizardChoice>('google');
   const [googleMode, setGoogleMode] = useState<GoogleAuthMode>('apikey');
   const [otherProvider, setOtherProvider] = useState<ProviderId>('openai');
+  const [subProvider, setSubProvider] = useState<ProviderId>('claude_cli');
 
   const [apiKey, setApiKey] = useState('');
   const [clipboardAutoFilled, setClipboardAutoFilled] = useState(false);
@@ -92,7 +95,9 @@ export const OnboardingWizard: React.FC = () => {
   };
 
   const resolvedProviderId: ProviderId =
-    choice === 'other_api'
+    choice === 'subscription'
+      ? subProvider
+      : choice === 'other_api'
       ? otherProvider
       : choice === 'ollama'
         ? 'ollama'
@@ -176,6 +181,34 @@ export const OnboardingWizard: React.FC = () => {
         });
         await tauriApi.googleOAuthSignIn(clientId.trim(), clientSecret.trim() || undefined);
         await refreshGoogleAuth();
+      } else if (choice === 'subscription') {
+        const he = settings.language === 'he';
+        const status = await tauriApi.cliDetect(resolvedMeta.cli!).catch(() => null);
+        if (!status?.found || status.loggedIn === false) {
+          setTestResult({
+            ok: false,
+            msg: !status?.found
+              ? he
+                ? 'ה-CLI לא נמצא במחשב. התקן אותו לפי ההוראות ולחץ שוב.'
+                : 'The CLI was not found. Install it as shown, then try again.'
+              : he
+                ? 'ה-CLI מותקן אבל לא מחובר. התחבר פעם אחת בטרמינל לפי ההוראות ולחץ שוב.'
+                : 'The CLI is installed but not signed in. Sign in once in a terminal as shown, then try again.',
+          });
+          setTesting(false);
+          return;
+        }
+        await updateSettings({
+          activeProvider: resolvedProviderId,
+          activeModel: resolvedMeta.defaultModel,
+        });
+        await refreshConfiguredProviders();
+        setTestResult({
+          ok: true,
+          msg: he ? 'מחובר דרך המנוי שלך.' : 'Connected through your subscription.',
+        });
+        setTimeout(() => setStep(3), 650);
+        return;
       } else if (choice === 'ollama') {
         const cleanUrl = ollamaUrl.trim() || 'http://127.0.0.1:11434';
         const models = await fetchOllamaModels(cleanUrl);
@@ -330,6 +363,28 @@ export const OnboardingWizard: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div className="font-semibold text-ink">{o.ollamaTitle}</div>
                   <div className="mt-0.5 text-[11px] text-ink-secondary">{o.ollamaDesc}</div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setChoice('subscription')}
+                className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-start transition ${
+                  choice === 'subscription'
+                    ? 'border-accent bg-accent-soft/80 ring-1 ring-accent/40'
+                    : 'border-black/10 bg-surface-elevated hover:border-accent/40 dark:border-white/10'
+                }`}
+              >
+                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-ink">
+                    {settings.language === 'he' ? 'המנוי שלי (Claude / ChatGPT / Gemini)' : 'My subscription (Claude / ChatGPT / Gemini)'}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-ink-secondary">
+                    {settings.language === 'he'
+                      ? 'בלי טוקנים: משתמש בחשבון המנוי שכבר מחובר ב-CLI של הספק.'
+                      : 'No tokens: uses the subscription account already signed in to the provider\'s CLI.'}
+                  </div>
                 </div>
               </button>
 
@@ -576,6 +631,51 @@ export const OnboardingWizard: React.FC = () => {
                     <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                     <span>{o.secureNote}</span>
                   </div>
+                </div>
+              </>
+            )}
+
+            {choice === 'subscription' && (
+              <>
+                <div>
+                  <div className="text-sm font-semibold text-ink">
+                    {settings.language === 'he' ? 'התחברות דרך המנוי' : 'Connect with your subscription'}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-ink-secondary">
+                    {settings.language === 'he'
+                      ? 'בחר ספק. SunSync מפעיל את ה-CLI שלו שכבר מחובר אצלך; הוא לא רואה סיסמאות או טוקנים.'
+                      : 'Pick a provider. SunSync runs its CLI that you are already signed in to; it never sees passwords or tokens.'}
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {SUB_PROVIDERS.map((pid) => (
+                    <button
+                      key={pid}
+                      type="button"
+                      onClick={() => {
+                        setSubProvider(pid);
+                        setTestResult(null);
+                      }}
+                      className={`rounded-xl border px-2 py-2 text-center text-[11px] font-semibold transition ${
+                        subProvider === pid
+                          ? 'border-accent bg-accent-soft text-ink ring-1 ring-accent/40'
+                          : 'border-black/10 bg-surface-elevated text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                      }`}
+                    >
+                      {pid === 'claude_cli' ? 'Claude' : pid === 'codex_cli' ? 'ChatGPT' : 'Gemini'}
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-1.5 rounded-xl border border-accent/25 bg-surface-elevated p-3 text-[11px]">
+                  <div className="font-semibold text-ink">
+                    {settings.language === 'he' ? 'התקנה והתחברות חד-פעמית:' : 'One-time install and sign-in:'}
+                  </div>
+                  <CliCommands isHe={(settings.language === 'he')} steps={[...(resolvedMeta.cliCommands?.install ? [{ label: ((settings.language === 'he') ? 'התקנה' : 'Install'), cmd: resolvedMeta.cliCommands.install }] : []), { label: ((settings.language === 'he') ? 'התחברות' : 'Sign in'), cmd: resolvedMeta.cliCommands?.login ?? '' }]} />
+                  <p className="text-ink-secondary">
+                    {settings.language === 'he'
+                      ? 'אחרי ההתחברות לחץ "בדוק חיבור והמשך". בדוק שהשימוש תואם לתנאי המנוי שלך.'
+                      : 'After signing in, click Check connection & continue. Check that this use fits your plan\'s terms.'}
+                  </p>
                 </div>
               </>
             )}
