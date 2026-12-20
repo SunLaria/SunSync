@@ -182,7 +182,7 @@ export const OnboardingWizard: React.FC = () => {
         await refreshGoogleAuth();
       } else if (choice === 'subscription') {
         const he = settings.language === 'he';
-        const status = await tauriApi.cliDetect(resolvedMeta.cli!).catch(() => null);
+        const status = await tauriApi.cliDetect(resolvedMeta.cli!, true).catch(() => null);
         if (!status?.found || status.loggedIn === false) {
           setTestResult({
             ok: false,
@@ -250,6 +250,17 @@ export const OnboardingWizard: React.FC = () => {
       if (res.ok && res.selectedModel) {
         await updateSettings({ activeModel: res.selectedModel });
         setTestResult({ ok: true, msg: res.message });
+        setTimeout(() => setStep(3), 900);
+      } else if (res.quotaOnly) {
+        // Key accepted by the provider; only its quota is exhausted right now
+        await updateSettings({ activeModel: resolvedMeta.defaultModel });
+        setTestResult({
+          ok: true,
+          msg:
+            settings.language === 'he'
+              ? 'המפתח תקין, אבל המכסה אצל הספק מלאה כרגע (429). אפשר להמשיך ולנסות שוב מאוחר יותר.'
+              : 'The key is valid, but the provider quota is used up right now (429). You can continue and retry later.',
+        });
         setTimeout(() => setStep(3), 900);
       } else {
         setTestResult({ ok: false, msg: res.message });

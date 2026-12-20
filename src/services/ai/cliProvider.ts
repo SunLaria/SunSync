@@ -142,7 +142,7 @@ export class CliProvider implements AIProvider {
 
   async testConnection(_model: string): Promise<TestConnectionResult> {
     const label = CLI_LABEL[this.cli];
-    const status = await tauriApi.cliDetect(this.cli).catch(() => null);
+    const status = await tauriApi.cliDetect(this.cli, true).catch(() => null);
     if (!status?.found) {
       return {
         ok: false,

@@ -43,6 +43,15 @@ export interface StreamChunkEvent {
   error: string | null;
 }
 
+type CliDetectResult = {
+  found: boolean;
+  path: string | null;
+  version: string | null;
+  loggedIn: boolean | null;
+};
+const CLI_DETECT_TTL_MS = 15_000;
+const cliDetectCache = new Map<string, { at: number; promise: Promise<CliDetectResult> }>();
+
 export const tauriApi = {
   // Runtime
   getRuntimeInfo: (): Promise<AppRuntimeInfo> =>
@@ -172,11 +181,23 @@ export const tauriApi = {
     cli: string
   ): Promise<Array<{ id: string; label: string; supportsVision: boolean }>> =>
     isTauriRuntime() ? invoke('cli_list_models', { cli }) : Promise.resolve([]),
-  cliLogout: (cli: string): Promise<void> => invoke('cli_logout', { cli }),
-  cliDetect: (cli: string): Promise<{ found: boolean; path: string | null; version: string | null; loggedIn: boolean | null }> =>
-    isTauriRuntime()
-      ? invoke('cli_detect', { cli })
-      : Promise.resolve({ found: false, path: null, version: null, loggedIn: null }),
+  cliLogout: (cli: string): Promise<void> =>
+    invoke<void>('cli_logout', { cli }).finally(() => cliDetectCache.delete(cli)),
+  /**
+   * Background callers share one result for a few seconds (several parts of the app ask at start-up,
+   * and every ask launches real processes). Pass fresh=true for explicit user checks.
+   */
+  cliDetect: (cli: string, fresh = false): Promise<CliDetectResult> => {
+    if (!isTauriRuntime()) {
+      return Promise.resolve({ found: false, path: null, version: null, loggedIn: null });
+    }
+    const hit = cliDetectCache.get(cli);
+    if (!fresh && hit && Date.now() - hit.at < CLI_DETECT_TTL_MS) return hit.promise;
+    const promise = invoke<CliDetectResult>('cli_detect', { cli });
+    cliDetectCache.set(cli, { at: Date.now(), promise });
+    promise.catch(() => cliDetectCache.delete(cli));
+    return promise;
+  },
   cliChatStream: (req: {
     requestId: string;
     cli: string;

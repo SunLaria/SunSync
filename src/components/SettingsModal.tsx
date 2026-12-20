@@ -304,6 +304,20 @@ export const SettingsModal: React.FC = () => {
           ok: true,
           msg: isHe ? `נשמר בהצלחה! ${res.message}` : `Saved! ${res.message}`,
         });
+      } else if (res.quotaOnly) {
+        // Only 429s: the provider accepted the key, its quota is just used up right now.
+        // Keep the key (a bad key never answers 429) and tell the user precisely what is going on.
+        await updateSettings({ activeProvider: providerId, activeModel: activeMeta.defaultModel });
+        setSecretInput('');
+        await refreshSecretStatus();
+        await refreshConfiguredProviders();
+        setTestState({
+          loading: false,
+          ok: true,
+          msg: isHe
+            ? 'המפתח תקין ונשמר, אבל המכסה אצל הספק מלאה כרגע (429). אפשר לנסות שוב מאוחר יותר.'
+            : 'The key is valid and saved, but the provider quota is used up right now (429). Try again later.',
+        });
       } else {
         // Key did not work — remove it so an invalid key is never stored
         await tauriApi.deleteSecret(secretKey).catch(() => {});

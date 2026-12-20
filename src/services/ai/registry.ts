@@ -76,6 +76,8 @@ export interface PriorityTestResult {
   unavailableModels?: string[];
   discoveredModels?: ModelOption[];
   skippedCount: number;
+  /** Every probe failed with 429: the key is valid but its quota is exhausted right now. */
+  quotaOnly?: boolean;
   message: string;
 }
 
@@ -183,6 +185,7 @@ export async function findBestWorkingModel(params: {
   // picking the highest-priority model that succeeded!
   const BATCH_SIZE = 3;
   const failures: string[] = [];
+  const failureStatuses: Array<number | undefined> = [];
   const unavailableModels: string[] = [];
   let skippedCount = 0;
 
@@ -248,6 +251,7 @@ export async function findBestWorkingModel(params: {
         if (!item.res.ok) {
           skippedCount++;
           failures.push(`${item.cand.label}: ${shortReason(item.res.status, item.res.message)}`);
+          failureStatuses.push(item.res.status);
         }
       }
 
@@ -275,11 +279,13 @@ export async function findBestWorkingModel(params: {
     for (const item of batchResults) {
       skippedCount++;
       failures.push(`${item.cand.label}: ${shortReason(item.res.status, item.res.message)}`);
+      failureStatuses.push(item.res.status);
     }
   }
 
   return {
     ok: false,
+    quotaOnly: failureStatuses.length > 0 && failureStatuses.every((st) => st === 429),
     unavailableModels,
     discoveredModels: liveDiscovered.length > 0 ? liveDiscovered : undefined,
     skippedCount,
