@@ -91,6 +91,11 @@ objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKPDFConfiguration"
 version = "3"
 features = ["apple-native"]
 
+# Dev builds: optimize dependencies (image/PNG/capture crates are ~15x slower unoptimized,
+# which made screen capture take seconds in `tauri dev`). Own code stays fast to compile.
+[profile.dev.package."*"]
+opt-level = 3
+
 [profile.release]
 panic = "abort"
 codegen-units = 1
