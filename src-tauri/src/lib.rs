@@ -55,6 +55,7 @@ fn resolve_companion_dist_dir(app: &tauri::App) -> PathBuf {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    updater::wait_if_relaunched();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // Second launch detected — check if triggered by SunSyncCapture.exe, SunSyncOpen.exe (Pen), or normal app launch

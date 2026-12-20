@@ -327,23 +327,30 @@ fn apply_portable_zip(bytes: &[u8], dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn relaunch_later(exe: &Path) {
-    use std::os::windows::process::CommandExt;
-    // ping is a console-less delay that works without stdin; CREATE_NO_WINDOW keeps it invisible
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "ping -n 3 127.0.0.1 >nul & start \"\" \""])
-        .raw_arg(format!("{}\"", exe.display()))
-        .creation_flags(0x0800_0000)
-        .spawn();
+/// Marker argument passed to the freshly updated process so it waits for the old one to exit
+/// (the single-instance guard would otherwise forward the launch to the dying process).
+const RELAUNCH_ARG: &str = "--sunsync-relaunch";
+
+/// Call first thing in `run()`.
+pub fn wait_if_relaunched() {
+    if std::env::args().any(|a| a == RELAUNCH_ARG) {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+    }
 }
 
-#[cfg(not(windows))]
 fn relaunch_later(exe: &Path) {
-    let _ = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("sleep 2; \"{}\" &", exe.display()))
-        .spawn();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg(RELAUNCH_ARG);
+    if let Some(dir) = exe.parent() {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: independent of this process, no console
+        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
+    }
+    let _ = cmd.spawn();
 }
 
 #[cfg(test)]

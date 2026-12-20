@@ -9,8 +9,8 @@ const plainNotes = (md: string) =>
   md
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/\*\*|__|`/g, '')
-    .replace(/^#{1,6}\s*/gm, '')
-    .replace(/^\s*[-*]\s+/gm, '• ')
+    .replace(/^#{1,6}[ \t]*/gm, '')
+    .replace(/^[ \t]*[-*][ \t]+/gm, '• ')
     .trim();
 
 const fmtMb = (n: number) => `${(n / (1024 * 1024)).toFixed(1)} MB`;
@@ -59,7 +59,7 @@ export const UpdateDialog: React.FC = () => {
           <div className="text-sm font-semibold">
             {isHe ? 'לא הצלחנו לבדוק עדכונים' : 'Could not check for updates'}
           </div>
-          <div className="max-w-full break-words text-[11px] text-slate-400">{error}</div>
+          <div className="max-w-full break-words text-[11px] text-slate-500 dark:text-slate-400">{error}</div>
           <button
             type="button"
             onClick={dismiss}
@@ -74,15 +74,15 @@ export const UpdateDialog: React.FC = () => {
     return (
       <div className="space-y-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-300">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-indigo-500/15 text-indigo-500 dark:text-indigo-300">
             <Sparkles className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <div className="text-sm font-bold">
               {isHe ? 'גרסה חדשה זמינה' : 'A new version is available'}
             </div>
-            <div dir="ltr" className="text-start text-[11px] text-slate-400">
-              SunSync {info.currentVersion} → <span className="font-semibold text-indigo-300">{info.version}</span>
+            <div dir="ltr" className="text-start text-[11px] text-slate-500 dark:text-slate-400">
+              SunSync {info.currentVersion} → <span className="font-semibold text-indigo-500 dark:text-indigo-300">{info.version}</span>
             </div>
           </div>
         </div>
@@ -90,14 +90,14 @@ export const UpdateDialog: React.FC = () => {
         {info.notes && !busy && (
           <div
             dir="auto"
-            className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-[11px] leading-relaxed text-slate-300"
+            className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl border border-black/10 bg-slate-100 px-3 py-2.5 text-[11px] leading-relaxed text-slate-700 dark:border-white/10 dark:bg-black/20 dark:text-slate-300"
           >
             {plainNotes(info.notes)}
           </div>
         )}
 
         {!busy && (
-          <p className="text-[11px] leading-relaxed text-slate-400">
+          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
             {info.mode === 'portable'
               ? isHe
                 ? 'הקבצים בתיקיית התוכנה יוחלפו בגרסה החדשה. ההגדרות וההיסטוריה שלך נשארות כמו שהן.'
@@ -110,9 +110,9 @@ export const UpdateDialog: React.FC = () => {
 
         {busy && (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px] text-slate-300">
+            <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
               <span className="inline-flex items-center gap-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-300" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500 dark:text-indigo-300" />
                 {status === 'installing'
                   ? isHe
                     ? 'מתקין… התוכנה תיפתח מחדש בעוד רגע'
@@ -127,7 +127,7 @@ export const UpdateDialog: React.FC = () => {
                 </span>
               )}
             </div>
-            <div className="h-2 overflow-hidden rounded-full bg-white/10">
+            <div className="h-2 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
               <div
                 className={`h-full rounded-full bg-gradient-to-r from-indigo-400 to-violet-400 transition-all duration-200 ${
                   pct === null || status === 'installing' ? 'w-full animate-pulse' : ''
@@ -139,7 +139,7 @@ export const UpdateDialog: React.FC = () => {
         )}
 
         {status === 'error' && error && (
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-300">
+          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-600 dark:text-rose-300">
             {error}
           </div>
         )}
@@ -157,7 +157,7 @@ export const UpdateDialog: React.FC = () => {
               {status === 'error' ? (isHe ? 'נסה שוב' : 'Try again') : isHe ? 'עדכן עכשיו' : 'Update now'}
             </button>
             {isStreaming && (
-              <div className="text-center text-[10px] text-amber-300/80">
+              <div className="text-center text-[10px] text-amber-600 dark:text-amber-300/80">
                 {isHe ? 'ממתין לסיום התשובה הנוכחית כדי לא לקטוע אותה' : 'Waiting for the current answer so it is not cut off'}
               </div>
             )}
@@ -165,14 +165,14 @@ export const UpdateDialog: React.FC = () => {
               <button
                 type="button"
                 onClick={dismiss}
-                className="flex-1 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[11px] font-medium text-slate-200 hover:bg-white/10"
+                className="flex-1 rounded-xl border border-black/10 bg-slate-100 px-3 py-2 text-[11px] font-medium text-slate-700 hover:bg-slate-200 dark:border-white/10 dark:bg-white/5 dark:text-slate-200 dark:hover:bg-white/10"
               >
                 {isHe ? 'אחר כך' : 'Later'}
               </button>
               <button
                 type="button"
                 onClick={skipVersion}
-                className="flex-1 rounded-xl px-3 py-2 text-[11px] font-medium text-slate-400 hover:text-slate-200"
+                className="flex-1 rounded-xl px-3 py-2 text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
               >
                 {isHe ? 'דלג על גרסה זו' : 'Skip this version'}
               </button>
