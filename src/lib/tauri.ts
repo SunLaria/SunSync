@@ -166,6 +166,8 @@ export const tauriApi = {
   // CORS-free AI proxy
   aiProxyRequest: (req: ProxyRequestPayload) => invoke<ProxySimpleResponse>('ai_proxy_request', { req }),
   aiProxyStream: (req: ProxyRequestPayload) => invoke<void>('ai_proxy_stream', { req }),
+  runPlatformSelftest: (full: boolean): Promise<string[]> =>
+    isTauriRuntime() ? invoke<string[]>('run_platform_selftest', { full }) : Promise.resolve([]),
   cliDetect: (cli: string): Promise<{ found: boolean; path: string | null; version: string | null }> =>
     isTauriRuntime()
       ? invoke('cli_detect', { cli })

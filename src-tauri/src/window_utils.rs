@@ -843,6 +843,19 @@ pub fn position_overlay_on_virtual_screen(
         let _ = window.set_size(tauri::LogicalSize::new(bounds.width as f64, target_h as f64));
         let _ = window.set_always_on_top(true);
         let _ = window.show();
+        crate::diagnostics::record(
+            "info",
+            "window",
+            format!(
+                "overlay placed at {},{} size {}x{} (points); actual {:?} {:?}",
+                bounds.x,
+                bounds.y,
+                bounds.width,
+                target_h,
+                window.outer_position().ok(),
+                window.outer_size().ok()
+            ),
+        );
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -1127,7 +1140,12 @@ pub fn get_active_keyboard_language() -> KeyboardLanguageInfo {
             lang_info_from_hkl(hkl.0 as isize)
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let (code, label) = crate::mac_utils::current_keyboard_language();
+        KeyboardLanguageInfo { code, label }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         KeyboardLanguageInfo {
             code: "en".to_string(),
@@ -1207,7 +1225,13 @@ pub fn cycle_keyboard_language(window: &WebviewWindow) -> KeyboardLanguageInfo {
             lang_info_from_hkl(next_hkl.0 as isize)
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = window;
+        let (code, label) = crate::mac_utils::cycle_keyboard_language();
+        KeyboardLanguageInfo { code, label }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = window;
         KeyboardLanguageInfo {

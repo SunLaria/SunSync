@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Activity, CheckCircle2, Download, FileJson, ShieldCheck } from 'lucide-react';
 import { textToBase64 } from '@shared/imageActions';
+import { isMac } from '@shared/platform';
 import { tauriApi } from '@/lib/tauri';
 import { loadUsageEntries, summarizeUsage, type UsageSummary } from '@/services/ai/usageTracker';
 
@@ -44,6 +45,19 @@ export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = (
       setTimeout(() => setExportMsg(null), 4000);
     } catch {
       // ignore
+    }
+  };
+
+  const [selftest, setSelftest] = useState<string[] | null>(null);
+  const [selftestRunning, setSelftestRunning] = useState(false);
+  const handleSelftest = async () => {
+    setSelftestRunning(true);
+    try {
+      setSelftest(await tauriApi.runPlatformSelftest(true));
+    } catch (e) {
+      setSelftest([`FAIL self-test: ${String(e)}`]);
+    } finally {
+      setSelftestRunning(false);
     }
   };
 
@@ -122,6 +136,30 @@ export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = (
           <span>{isHe ? 'ייצוא אבחון מסונן' : 'Export Diagnostics'}</span>
         </button>
       </div>
+
+      {isMac && (
+        <div className="space-y-1.5 rounded-xl border border-black/10 bg-surface p-2.5 dark:border-white/10">
+          <button
+            type="button"
+            onClick={handleSelftest}
+            disabled={selftestRunning}
+            className="w-full rounded-lg border border-black/10 px-2.5 py-1.5 text-[11px] font-medium text-ink transition hover:border-accent hover:text-accent disabled:opacity-60 dark:border-white/10"
+          >
+            {selftestRunning
+              ? isHe
+                ? 'בודק…'
+                : 'Running…'
+              : isHe
+                ? 'בדיקת מערכת ל-Mac (נרשמת ליומן האבחון)'
+                : 'Run Mac self-test (saved to diagnostics log)'}
+          </button>
+          {selftest && (
+            <pre dir="ltr" className="max-h-40 overflow-auto whitespace-pre-wrap text-[10px] leading-snug text-ink-secondary">
+              {selftest.join('\n')}
+            </pre>
+          )}
+        </div>
+      )}
 
       <div className="flex items-center gap-1.5 text-[10.5px] text-ink-muted">
         <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />

@@ -144,6 +144,16 @@ pub fn run() {
             app.manage(export::PdfState::default());
             app.manage(viewer::Viewers::default());
 
+            // macOS: record a quick self-test in the diagnostics log shortly after launch
+            #[cfg(target_os = "macos")]
+            {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                    let _ = commands::run_platform_selftest(handle, false).await;
+                });
+            }
+
             // Keep a rolling backup of chats & settings, off the startup path
             let db_backup = database.clone();
             tauri::async_runtime::spawn(async move {
@@ -432,6 +442,7 @@ pub fn run() {
             commands::return_to_fullscreen_hud,
             commands::get_keyboard_language,
             commands::cycle_keyboard_language,
+            commands::run_platform_selftest,
             commands::cli_detect,
             commands::cli_chat_stream,
             commands::start_windows_voice_typing,

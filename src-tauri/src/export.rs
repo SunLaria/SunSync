@@ -180,6 +180,8 @@ pub struct PdfState {
     busy: tokio::sync::Mutex<()>,
     job: Mutex<Option<PrintJob>>,
     ready: Mutex<Option<oneshot::Sender<Option<String>>>>,
+    /// Rendered document height in CSS px (macOS sizes its single-page PDF from it).
+    content_height: Mutex<Option<f64>>,
 }
 
 #[tauri::command]
@@ -189,7 +191,14 @@ pub fn get_print_job(state: tauri::State<'_, PdfState>) -> Option<PrintJob> {
 
 /// Called by the hidden print page once fonts, math and diagrams have finished rendering.
 #[tauri::command]
-pub fn print_job_ready(state: tauri::State<'_, PdfState>, error: Option<String>) {
+pub fn print_job_ready(
+    state: tauri::State<'_, PdfState>,
+    error: Option<String>,
+    content_height: Option<f64>,
+) {
+    if let Ok(mut g) = state.content_height.lock() {
+        *g = content_height;
+    }
     if let Some(tx) = state.ready.lock().ok().and_then(|mut g| g.take()) {
         let _ = tx.send(error);
     }
@@ -225,7 +234,7 @@ pub async fn export_pdf(
         *g = Some(tx);
     }
 
-    let result = render_and_print(&app, rx, &path).await;
+    let result = render_and_print(&app, &state, rx, &path).await;
 
     if let Some(win) = app.get_webview_window(PRINTER_LABEL) {
         let _ = win.destroy();
@@ -248,6 +257,7 @@ pub async fn export_pdf(
 
 async fn render_and_print(
     app: &AppHandle,
+    state: &PdfState,
     ready: oneshot::Receiver<Option<String>>,
     path: &Path,
 ) -> Result<(), String> {
@@ -255,12 +265,17 @@ async fn render_and_print(
         let _ = stale.destroy();
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
-    let printer = WebviewWindowBuilder::new(app, PRINTER_LABEL, WebviewUrl::App("print.html".into()))
+    let builder = WebviewWindowBuilder::new(app, PRINTER_LABEL, WebviewUrl::App("print.html".into()))
         .title("SunSync PDF")
         .inner_size(794.0, 1123.0) // A4 at 96 DPI
-        .visible(false)
         .focused(false)
-        .skip_taskbar(true)
+        .skip_taskbar(true);
+    // A hidden WKWebView does not lay out reliably: keep it "visible" but far off-screen
+    #[cfg(target_os = "macos")]
+    let builder = builder.visible(true).position(-30000.0, -30000.0);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.visible(false);
+    let printer = builder
         .build()
         .map_err(|e| format!("Failed creating PDF renderer: {e}"))?;
 
@@ -269,6 +284,21 @@ async fn render_and_print(
         Ok(Ok(Some(err))) => return Err(err),
         _ => return Err("Timed out while preparing the PDF".to_string()),
     }
+    #[cfg(target_os = "macos")]
+    {
+        // One continuous page as tall as the whole document
+        let height = state
+            .content_height
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .unwrap_or(1123.0)
+            .clamp(400.0, 14000.0);
+        let _ = printer.set_size(tauri::LogicalSize::new(794.0, height));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = state;
     print_to_pdf(&printer, path).await
 }
 
@@ -314,7 +344,22 @@ async fn print_to_pdf(window: &WebviewWindow, path: &Path) -> Result<(), String>
         .map_err(|_| "PDF renderer closed unexpectedly".to_string())?
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+async fn print_to_pdf(window: &WebviewWindow, path: &Path) -> Result<(), String> {
+    let (tx, rx) = oneshot::channel::<Result<(), String>>();
+    let path = path.to_path_buf();
+    window
+        .with_webview(move |webview| {
+            crate::mac_utils::create_pdf(webview.inner(), path, tx);
+        })
+        .map_err(|e| format!("Failed reaching the PDF renderer: {e}"))?;
+    tokio::time::timeout(PDF_RENDER_TIMEOUT, rx)
+        .await
+        .map_err(|_| "Timed out while writing the PDF".to_string())?
+        .map_err(|_| "PDF renderer closed unexpectedly".to_string())?
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 async fn print_to_pdf(_window: &WebviewWindow, _path: &Path) -> Result<(), String> {
     Err("PDF export is not available on this platform yet (Windows only for now)".to_string())
 }

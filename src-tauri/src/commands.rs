@@ -113,9 +113,23 @@ pub fn return_to_fullscreen_hud(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 #[tauri::command]
 pub fn get_keyboard_language() -> window_utils::KeyboardLanguageInfo {
     window_utils::get_active_keyboard_language()
+}
+
+/// macOS input-source APIs must run on the main thread.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn get_keyboard_language(
+    app: AppHandle,
+) -> Result<window_utils::KeyboardLanguageInfo, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = app.run_on_main_thread(move || {
+        let _ = tx.send(window_utils::get_active_keyboard_language());
+    });
+    rx.await.map_err(|_| "Failed reading keyboard layout".to_string())
 }
 
 #[tauri::command]
@@ -748,6 +762,103 @@ pub async fn ai_proxy_stream(
     req: ProxyRequest,
 ) -> Result<(), String> {
     ai_proxy::execute_streaming_request(app, &state, req).await
+}
+
+/// Runs quick platform checks and writes each result to the (redacted) diagnostics log, so a
+/// tester only has to press "Export Diagnostics". `full` adds the checks that touch the user
+/// (screen-recording prompt, clipboard). Returns the same lines for display.
+#[tauri::command]
+pub async fn run_platform_selftest(app: AppHandle, full: bool) -> Result<Vec<String>, String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut note = |ok: bool, name: &str, detail: String| {
+        let line = format!("{} {name}: {detail}", if ok { "PASS" } else { "FAIL" });
+        diagnostics::record(if ok { "info" } else { "warn" }, "selftest", &line);
+        lines.push(line);
+    };
+
+    #[cfg(target_os = "macos")]
+    note(true, "system", crate::mac_utils::system_summary());
+    #[cfg(not(target_os = "macos"))]
+    note(true, "system", format!("{} {}", std::env::consts::OS, std::env::consts::ARCH));
+    note(true, "app", format!("SunSync {}", env!("CARGO_PKG_VERSION")));
+
+    // Secret storage round trip (Keychain / Credential Manager)
+    let secret_check = (|| -> Result<(), String> {
+        secrets::set_secret("selftest_probe", "ok")?;
+        let back = secrets::get_secret("selftest_probe")?;
+        secrets::set_secret("selftest_probe", "")?;
+        if back.as_deref() == Some("ok") {
+            Ok(())
+        } else {
+            Err("value did not round-trip (storage is not persistent)".to_string())
+        }
+    })();
+    note(secret_check.is_ok(), "secret-storage", secret_check.err().unwrap_or_else(|| "round trip ok".into()));
+
+    let kb = tokio::task::spawn_blocking(window_utils::get_active_keyboard_language)
+        .await
+        .ok();
+    #[cfg(not(target_os = "macos"))]
+    if let Some(kb) = kb {
+        note(true, "keyboard-layout", format!("{} ({})", kb.code, kb.label));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = kb; // TIS must run on the main thread
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = app.run_on_main_thread(move || {
+            let _ = tx.send(window_utils::get_active_keyboard_language());
+        });
+        match rx.await {
+            Ok(kb) => note(true, "keyboard-layout", format!("{} ({})", kb.code, kb.label)),
+            Err(_) => note(false, "keyboard-layout", "main-thread read failed".into()),
+        }
+    }
+
+    for label in ["main", "overlay"] {
+        let state = app
+            .get_webview_window(label)
+            .map(|w| format!("exists, visible={:?}", w.is_visible().ok()))
+            .unwrap_or_else(|| "missing".to_string());
+        note(app.get_webview_window(label).is_some(), &format!("window-{label}"), state);
+    }
+
+    if full {
+        match tokio::task::spawn_blocking(capture::capture_virtual_screen).await {
+            Ok(Ok(shot)) => {
+                let mons: Vec<String> = shot
+                    .monitors
+                    .iter()
+                    .map(|m| format!("{}x{}@{},{} scale {}", m.width, m.height, m.x, m.y, m.scale_factor))
+                    .collect();
+                note(
+                    true,
+                    "screen-capture",
+                    format!(
+                        "canvas {}x{}, layout {}x{}, monitors [{}]",
+                        shot.image.width(),
+                        shot.image.height(),
+                        shot.bounds.width,
+                        shot.bounds.height,
+                        mons.join("; ")
+                    ),
+                );
+            }
+            Ok(Err(e)) => note(false, "screen-capture", format!("{e} (is Screen Recording permission granted?)")),
+            Err(e) => note(false, "screen-capture", format!("thread error: {e}")),
+        }
+        let clip = tokio::task::spawn_blocking(|| {
+            let img = image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255]));
+            capture::copy_rgba_to_windows_clipboard(&img)
+        })
+        .await;
+        match clip {
+            Ok(Ok(())) => note(true, "clipboard-image", "copied (paste somewhere to confirm a red square)".into()),
+            Ok(Err(e)) => note(false, "clipboard-image", e),
+            Err(e) => note(false, "clipboard-image", e.to_string()),
+        }
+    }
+    Ok(lines)
 }
 
 #[tauri::command]

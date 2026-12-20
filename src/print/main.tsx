@@ -20,7 +20,10 @@ const PrintDocument: React.FC<{ job: PrintJob }> = ({ job }) => {
       await document.fonts.ready;
       await Promise.all(Array.from(document.images, (img) => img.decode().catch(() => {})));
       await sleep(150);
-      await invoke('print_job_ready', { error: null });
+      await invoke('print_job_ready', {
+        error: null,
+        contentHeight: document.documentElement.scrollHeight,
+      });
     })().catch((e) => invoke('print_job_ready', { error: String(e) }));
   }, []);
 
