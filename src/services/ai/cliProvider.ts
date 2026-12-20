@@ -8,7 +8,7 @@ import {
   type TestConnectionResult,
 } from './types';
 import { HttpStatusError } from './transport';
-import type { AttachmentRecord } from '@shared/types';
+import type { AttachmentRecord, ProviderId } from '@shared/types';
 
 /** Flattens the chat into one transcript prompt (the CLI takes a single prompt, not a message list). */
 function toTranscript(messages: AIMessageInput[]): { prompt: string; images: AttachmentRecord[] } {
@@ -32,6 +32,7 @@ function toTranscript(messages: AIMessageInput[]): { prompt: string; images: Att
 
 async function runCli(
   params: {
+    cli: CliName;
     model: string;
     systemPrompt: string;
     prompt: string;
@@ -81,7 +82,7 @@ async function runCli(
         unlisten = unsub;
         return tauriApi.cliChatStream({
           requestId,
-          cli: 'claude',
+          cli: params.cli,
           model: params.model,
           systemPrompt: params.systemPrompt,
           prompt: params.prompt,
@@ -93,14 +94,22 @@ async function runCli(
   });
 }
 
-export class ClaudeCliProvider implements AIProvider {
-  public readonly id = 'claude_cli' as const;
+export type CliName = 'claude' | 'codex' | 'gemini';
+
+const CLI_LABEL: Record<CliName, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+
+export class CliProvider implements AIProvider {
+  constructor(
+    public readonly id: ProviderId,
+    private readonly cli: CliName
+  ) {}
 
   async streamChat(req: AIStreamRequest): Promise<AICompletionResult> {
     const { prompt, images } = toTranscript(req.messages);
     let fullText = '';
     await runCli(
       {
+        cli: this.cli,
         model: req.model,
         systemPrompt: req.systemPrompt,
         prompt,
@@ -120,6 +129,7 @@ export class ClaudeCliProvider implements AIProvider {
     let text = '';
     await runCli(
       {
+        cli: this.cli,
         model,
         systemPrompt: 'Reply with valid JSON only.',
         prompt,
@@ -131,14 +141,14 @@ export class ClaudeCliProvider implements AIProvider {
   }
 
   async testConnection(_model: string): Promise<TestConnectionResult> {
-    const status = await tauriApi.cliDetect('claude').catch(() => null);
+    const label = CLI_LABEL[this.cli];
+    const status = await tauriApi.cliDetect(this.cli).catch(() => null);
     if (!status?.found) {
       return {
         ok: false,
-        message:
-          'Claude CLI not found. Install Claude Code, run `claude` once in a terminal and sign in. / ה-CLI של Claude לא נמצא.',
+        message: `${label} CLI not found. Install it and sign in once from a terminal. / ה-CLI של ${label} לא נמצא.`,
       };
     }
-    return { ok: true, message: `Claude CLI ready${status.version ? ` (${status.version})` : ''}` };
+    return { ok: true, message: `${label} CLI ready${status.version ? ` (${status.version})` : ''}` };
   }
 }

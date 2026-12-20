@@ -60,7 +60,9 @@ export interface ProviderMeta {
   usesGoogleOAuth?: boolean;
   isLocal?: boolean;
   /** Runs through the user's own signed-in CLI (subscription) instead of an HTTP API. */
-  usesCli?: boolean;
+  cli?: 'claude' | 'codex' | 'gemini';
+  /** One-line install/sign-in instructions shown in Settings. */
+  cliSetup?: string;
   defaultModel: string;
   /** Ordered strictly by priority: index 0 = best/strongest, last = simplest/most available */
   models: ModelOption[];
@@ -198,13 +200,25 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
     shortName: 'Claude CLI',
     requiresKey: false,
     isLocal: false,
-    usesCli: true,
+    cli: 'claude',
+    cliSetup: 'npm i -g @anthropic-ai/claude-code  →  run: claude  (sign in once)',
     defaultModel: 'sonnet',
     models: [
       { id: 'opus', label: 'Claude Opus (latest)', supportsVision: true, badge: '#1 הכי חזק' },
       { id: 'sonnet', label: 'Claude Sonnet (latest)', supportsVision: true, badge: '#2 מאוזן' },
       { id: 'haiku', label: 'Claude Haiku (latest)', supportsVision: true, badge: '#3 מהיר' },
     ],
+  },
+  codex_cli: {
+    id: 'codex_cli',
+    name: 'ChatGPT subscription (via Codex CLI)',
+    shortName: 'Codex CLI',
+    requiresKey: false,
+    isLocal: false,
+    cli: 'codex',
+    cliSetup: 'npm i -g @openai/codex  →  run: codex login  (sign in with ChatGPT)',
+    defaultModel: 'default',
+    models: [{ id: 'default', label: 'Codex default (your ChatGPT plan)', supportsVision: true, badge: '#1' }],
   },
   lmstudio: {
     id: 'lmstudio',

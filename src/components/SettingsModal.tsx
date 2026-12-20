@@ -770,6 +770,7 @@ export const SettingsModal: React.FC = () => {
             'ollama',
             'lmstudio',
             'claude_cli',
+            'codex_cli',
           ];
 
           const selectGoogleMode = (mode: 'apikey' | 'oauth') => {
@@ -1202,16 +1203,19 @@ export const SettingsModal: React.FC = () => {
               </div>
             )}
 
-            {activeMeta.usesCli && (
+            {activeMeta.cli && (
               <div className="space-y-2 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
                 <label className="font-semibold text-ink">
-                  {isHe ? 'מנוי Claude דרך Claude Code' : 'Claude subscription via Claude Code'}
+                  {isHe ? 'מנוי דרך CLI מקומי' : 'Subscription via local CLI'}
                 </label>
                 <p className="text-[11px] leading-relaxed text-ink-secondary">
                   {isHe
-                    ? 'משתמש ב-CLI של Claude Code שכבר מחובר אצלך (המנוי נשאר ב-CLI, SunSync לא רואה סיסמאות או טוקנים). התקן את Claude Code, הרץ claude פעם אחת בטרמינל והתחבר. אחר כך לחץ "בדוק חיבור" למעלה. בדוק שהשימוש תואם לתנאי המנוי שלך.'
-                    : 'Uses the Claude Code CLI you are already signed in to (the subscription stays inside the CLI; SunSync never sees passwords or tokens). Install Claude Code, run "claude" once in a terminal and sign in, then click Test connection above. Check that this use fits your plan\'s terms.'}
+                    ? 'משתמש ב-CLI שכבר מחובר אצלך (המנוי נשאר ב-CLI, SunSync לא רואה סיסמאות או טוקנים; ה-CLI רץ בלי כלים ובלי גישה לקבצים שלך). אחרי ההתקנה והתחברות חד-פעמית לחץ "בדוק חיבור" למעלה. בדוק שהשימוש תואם לתנאי המנוי שלך.'
+                    : 'Uses the CLI you are already signed in to (the subscription stays inside the CLI; SunSync never sees passwords or tokens, and the CLI runs without tools or access to your files). After installing and signing in once, click Test connection above. Check that this use fits your plan\'s terms.'}
                 </p>
+                <code dir="ltr" className="block rounded-lg bg-surface-subtle px-2 py-1.5 text-[10.5px] text-ink">
+                  {activeMeta.cliSetup}
+                </code>
               </div>
             )}
 

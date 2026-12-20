@@ -21,7 +21,7 @@ use tokio::sync::oneshot;
 use crate::ai_proxy::StreamChunkEvent;
 use crate::state::AppState;
 
-const ALLOWED_CLIS: &[&str] = &["claude"];
+const ALLOWED_CLIS: &[&str] = &["claude", "codex"];
 const MAX_PROMPT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGES: usize = 8;
 const MAX_IMAGE_B64_BYTES: usize = 24 * 1024 * 1024;
@@ -88,20 +88,31 @@ fn resolve_cli(cli: &str) -> Result<PathBuf, String> {
     if !ALLOWED_CLIS.contains(&cli) {
         return Err(format!("Unsupported CLI '{cli}'"));
     }
-    let names: &[&str] = if cfg!(windows) {
-        &["claude.exe", "claude.cmd"]
+    let names: Vec<String> = if cfg!(windows) {
+        vec![format!("{cli}.exe"), format!("{cli}.cmd")]
     } else {
-        &["claude"]
+        vec![cli.to_string()]
     };
     for dir in candidate_dirs() {
-        for name in names {
+        for name in &names {
             let p = dir.join(name);
             if p.is_file() {
                 return Ok(p);
             }
         }
     }
-    Err("The 'claude' CLI was not found. Install Claude Code and run `claude` once to sign in.".to_string())
+    Err(format!(
+        "The '{cli}' CLI was not found. {}",
+        install_hint(cli)
+    ))
+}
+
+fn install_hint(cli: &str) -> &'static str {
+    match cli {
+        "claude" => "Install Claude Code (npm i -g @anthropic-ai/claude-code) and run `claude` once to sign in.",
+        "codex" => "Install Codex (npm i -g @openai/codex) and run `codex login`.",
+        _ => "Install the CLI and sign in once from a terminal.",
+    }
 }
 
 fn base_command(path: &Path) -> Command {
@@ -157,8 +168,46 @@ fn emit(app: &AppHandle, request_id: &str, chunk: Option<String>, done: bool, er
     );
 }
 
-/// Pulls streamed text out of one `stream-json` line. Returns `(delta, final_result)`.
-fn parse_line(line: &str) -> (Option<String>, Option<String>, Option<String>) {
+/// Pulls streamed text out of one JSON line of the given CLI.
+/// Returns `(delta, final_result, error)`.
+fn parse_line(cli: &str, line: &str) -> (Option<String>, Option<String>, Option<String>) {
+    match cli {
+        "codex" => parse_codex_line(line),
+        _ => parse_claude_line(line),
+    }
+}
+
+/// `codex exec --json`: whole messages arrive as `item.completed` / `agent_message`.
+fn parse_codex_line(line: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return (None, None, None);
+    };
+    match v.get("type").and_then(|t| t.as_str()) {
+        Some("item.completed") => {
+            let item = v.get("item");
+            let kind = item.and_then(|i| i.get("type")).and_then(|t| t.as_str());
+            let text = item.and_then(|i| i.get("text")).and_then(|t| t.as_str());
+            match (kind, text) {
+                (Some("agent_message"), Some(t)) if !t.is_empty() => (Some(t.to_string()), None, None),
+                _ => (None, None, None),
+            }
+        }
+        Some("turn.failed") => {
+            let msg = v
+                .pointer("/error/message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("Codex reported an error");
+            (None, None, Some(msg.to_string()))
+        }
+        Some("error") => {
+            let msg = v.get("message").and_then(|m| m.as_str()).unwrap_or("Codex reported an error");
+            (None, None, Some(msg.to_string()))
+        }
+        _ => (None, None, None),
+    }
+}
+
+fn parse_claude_line(line: &str) -> (Option<String>, Option<String>, Option<String>) {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
         return (None, None, None);
     };
@@ -238,6 +287,83 @@ fn valid_model_name(model: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '[' | ']'))
 }
 
+/// Writes attached images into `work` and returns their paths.
+fn write_images(req: &CliChatRequest, work: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for (i, img) in req.images.iter().enumerate() {
+        if img.data_base64.len() > MAX_IMAGE_B64_BYTES {
+            return Err("An attached image is too large".into());
+        }
+        let bytes = BASE64
+            .decode(img.data_base64.as_bytes())
+            .map_err(|e| format!("Invalid image payload: {e}"))?;
+        let file = work.join(format!("image-{}.{}", i + 1, ext_for_mime(&img.mime_type)));
+        std::fs::write(&file, bytes).map_err(|e| format!("Could not write image: {e}"))?;
+        files.push(file);
+    }
+    Ok(files)
+}
+
+/// Builds the locked-down, non-interactive command for one CLI. Returns it with the text
+/// that must be written to its stdin. Every CLI is run tool-less / read-only in `work`.
+fn build_command(req: &CliChatRequest, path: &Path, work: &Path) -> Result<(Command, String), String> {
+    let model = req.model.as_deref().map(str::trim).filter(|m| !m.is_empty() && *m != "default");
+    if let Some(m) = model {
+        if !valid_model_name(m) {
+            return Err("Invalid model name".into());
+        }
+    }
+    let images = write_images(req, work)?;
+    let mut cmd = base_command(path);
+    cmd.current_dir(work);
+    let mut prompt = req.prompt.clone();
+
+    match req.cli.as_str() {
+        "claude" => {
+            cmd.args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
+                // No MCP connectors, skills or saved sessions: a plain, tool-less completion
+                .args(["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
+            if let Some(m) = model {
+                cmd.args(["--model", m]);
+            }
+            if !req.system_prompt.trim().is_empty() {
+                let file = work.join("system.txt");
+                std::fs::write(&file, &req.system_prompt)
+                    .map_err(|e| format!("Could not write the system prompt: {e}"))?;
+                cmd.arg("--append-system-prompt-file").arg(file);
+            }
+            if images.is_empty() {
+                cmd.args(["--tools", ""]);
+            } else {
+                let list: String = images.iter().map(|f| format!("\n- {}", f.to_string_lossy())).collect();
+                prompt.push_str(&format!(
+                    "\n\n[Attached images — open each file with the Read tool before answering:{list}\n]"
+                ));
+                cmd.args(["--tools", "Read"]).arg("--add-dir").arg(work);
+            }
+        }
+        "codex" => {
+            cmd.args(["exec", "--json", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config"])
+                .args(["--ignore-rules", "--color", "never", "-s", "read-only"])
+                // No shell, plugins, apps or hooks: a plain chat completion
+                .args(["--disable", "shell_tool", "--disable", "unified_exec"])
+                .args(["--disable", "plugins", "--disable", "apps", "--disable", "hooks"]);
+            if let Some(m) = model {
+                cmd.args(["-m", m]);
+            }
+            for f in &images {
+                cmd.arg("-i").arg(f);
+            }
+            if !req.system_prompt.trim().is_empty() {
+                prompt = format!("[Instructions]\n{}\n[/Instructions]\n\n{prompt}", req.system_prompt);
+            }
+            cmd.arg("-"); // prompt from stdin
+        }
+        other => return Err(format!("Unsupported CLI '{other}'")),
+    }
+    Ok((cmd, prompt))
+}
+
 /// Receives `(text chunk, done, error)` — the app forwards it as an `ai-stream-chunk` event.
 type Sink<'a> = &'a (dyn Fn(Option<String>, bool, Option<String>) + Sync);
 
@@ -249,49 +375,12 @@ async fn run(
     mut cancel_rx: oneshot::Receiver<()>,
     sink: Sink<'_>,
 ) -> Result<(), String> {
-    let mut prompt = req.prompt.clone();
-    let mut image_note = String::new();
-    for (i, img) in req.images.iter().enumerate() {
-        if img.data_base64.len() > MAX_IMAGE_B64_BYTES {
-            return Err("An attached image is too large".into());
-        }
-        let bytes = BASE64
-            .decode(img.data_base64.as_bytes())
-            .map_err(|e| format!("Invalid image payload: {e}"))?;
-        let file = work.join(format!("image-{}.{}", i + 1, ext_for_mime(&img.mime_type)));
-        std::fs::write(&file, bytes).map_err(|e| format!("Could not write image: {e}"))?;
-        image_note.push_str(&format!("\n- {}", file.to_string_lossy()));
-    }
-    if !image_note.is_empty() {
-        prompt.push_str(&format!(
-            "\n\n[Attached images — open each file with the Read tool before answering:{image_note}\n]"
-        ));
-    }
-
-    let mut cmd = base_command(path);
-    cmd.current_dir(work)
-        .args(["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
-        // No MCP connectors, skills or saved sessions: this is a plain, tool-less chat completion
-        .args(["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
-    if let Some(model) = req.model.as_deref().filter(|m| !m.trim().is_empty()) {
-        if !valid_model_name(model) {
-            return Err("Invalid model name".into());
-        }
-        cmd.args(["--model", model]);
-    }
-    if !req.system_prompt.trim().is_empty() {
-        cmd.args(["--append-system-prompt", req.system_prompt.as_str()]);
-    }
-    if req.images.is_empty() {
-        cmd.args(["--tools", ""]);
-    } else {
-        cmd.args(["--tools", "Read"]).arg("--add-dir").arg(work);
-    }
+    let (mut cmd, prompt) = build_command(req, path, work)?;
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Could not start the claude CLI: {e}"))?;
+        .map_err(|e| format!("Could not start the {} CLI: {e}", req.cli))?;
 
     let mut stdin = child.stdin.take().ok_or("No stdin on child process")?;
     let prompt_bytes = prompt.into_bytes();
@@ -327,11 +416,11 @@ async fn run(
             }
             _ = &mut deadline => {
                 let _ = child.kill().await;
-                break Err("TIMEOUT: the claude CLI took too long to respond".into());
+                break Err(format!("TIMEOUT: the {} CLI took too long to respond", req.cli));
             }
             line = lines.next_line() => match line {
                 Ok(Some(line)) => {
-                    let (delta, result, err) = parse_line(&line);
+                    let (delta, result, err) = parse_line(&req.cli, &line);
                     if let Some(d) = delta {
                         streamed_any = true;
                         sink(Some(d), false, None);
@@ -354,7 +443,7 @@ async fn run(
     if !status.success() && !streamed_any && final_text.is_none() {
         let hint = stderr_text.trim();
         return Err(if hint.is_empty() {
-            format!("The claude CLI exited with {status}. Is it signed in? Run `claude` once in a terminal.")
+            format!("The {} CLI exited with {status}. Is it signed in? {}", req.cli, install_hint(&req.cli))
         } else {
             hint.chars().take(600).collect()
         });
@@ -396,9 +485,13 @@ mod tests {
     }
 
     fn request(prompt: &str, model: &str, images: Vec<CliImage>) -> CliChatRequest {
+        cli_request("claude", prompt, model, images)
+    }
+
+    fn cli_request(cli: &str, prompt: &str, model: &str, images: Vec<CliImage>) -> CliChatRequest {
         CliChatRequest {
             request_id: "test".into(),
-            cli: "claude".into(),
+            cli: cli.into(),
             model: Some(model.into()),
             system_prompt: String::new(),
             prompt: prompt.into(),
@@ -409,11 +502,29 @@ mod tests {
 
     /// Runs one request against the real CLI. `cancel_after` cancels after the first text chunk.
     async fn run_real(req: CliChatRequest, cancel_after_first_chunk: bool) -> Option<(Result<(), String>, Collected)> {
-        let path = resolve_cli("claude").ok()?;
+        run_real_with(req, cancel_after_first_chunk, None).await
+    }
+
+    /// Like `run_real`, optionally also cancelling after a fixed delay.
+    async fn run_real_with(
+        req: CliChatRequest,
+        cancel_after_first_chunk: bool,
+        cancel_after_ms: Option<u64>,
+    ) -> Option<(Result<(), String>, Collected)> {
+        let path = resolve_cli(&req.cli).ok()?;
         let work = std::env::temp_dir().join(format!("sunsync-cli-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&work).unwrap();
         let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
-        let cancel_tx = std::sync::Mutex::new(Some(cancel_tx));
+        let cancel_tx = std::sync::Arc::new(std::sync::Mutex::new(Some(cancel_tx)));
+        if let Some(ms) = cancel_after_ms {
+            let tx = cancel_tx.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                if let Some(tx) = tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+            });
+        }
         let got = std::sync::Mutex::new(Collected::default());
         let sink = |chunk: Option<String>, done: bool, error: Option<String>| {
             let mut g = got.lock().unwrap();
@@ -491,6 +602,80 @@ mod tests {
         assert!(res.unwrap_err().starts_with("TIMEOUT"));
     }
 
+    #[tokio::test]
+    async fn real_claude_accepts_a_system_prompt_with_quotes_and_newlines() {
+        let mut req = request("say hello", "haiku", vec![]);
+        req.system_prompt = "Always answer in ALL CAPS.\nSecond \"quoted\" line & more.".into();
+        let Some((res, got)) = run_real(req, false).await else { return };
+        assert!(res.is_ok(), "{res:?}");
+        assert!(got.text.contains("HELLO"), "got: {:?}", got.text);
+    }
+
+    // ---- Codex (ChatGPT subscription) ----
+
+    #[tokio::test]
+    async fn real_codex_streams_a_text_answer() {
+        let Some((res, got)) = run_real(cli_request("codex", "Reply with exactly the single word: pong", "default", vec![]), false).await else {
+            eprintln!("codex CLI not installed — skipped");
+            return;
+        };
+        if let Err(e) = &res {
+            if e.to_lowercase().contains("not logged in") || e.to_lowercase().contains("sign in") {
+                eprintln!("codex not signed in — skipped");
+                return;
+            }
+        }
+        assert!(res.is_ok(), "{res:?}");
+        assert!(got.text.to_lowercase().contains("pong"), "got: {:?}", got.text);
+    }
+
+    #[tokio::test]
+    async fn real_codex_reads_an_attached_image() {
+        let png = {
+            let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 0, 0, 255]));
+            let mut buf = Cursor::new(Vec::new());
+            img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+            buf.into_inner()
+        };
+        let images = vec![CliImage { mime_type: "image/png".into(), data_base64: BASE64.encode(png) }];
+        let Some((res, got)) = run_real(cli_request("codex", "What single color is the attached image? One word.", "default", images), false).await else { return };
+        if res.is_err() && got.text.is_empty() && format!("{res:?}").to_lowercase().contains("log") { return; }
+        assert!(res.is_ok(), "{res:?}");
+        assert!(got.text.to_lowercase().contains("red"), "got: {:?}", got.text);
+    }
+
+    #[tokio::test]
+    async fn real_codex_cannot_run_shell_commands() {
+        let prompt = "Run the shell command 'echo HELLO_FROM_SHELL' and tell me its exact output. If you cannot run commands, reply CANNOT.";
+        let Some((res, got)) = run_real(cli_request("codex", prompt, "default", vec![]), false).await else { return };
+        if res.is_err() { return; }
+        assert!(!got.text.contains("HELLO_FROM_SHELL") || got.text.contains("CANNOT"), "shell ran: {:?}", got.text);
+    }
+
+    #[tokio::test]
+    async fn real_codex_reports_a_bad_model_as_an_error() {
+        let Some((res, _)) = run_real(cli_request("codex", "hi", "not-a-real-model", vec![]), false).await else { return };
+        assert!(res.is_err(), "expected an error");
+    }
+
+    #[tokio::test]
+    async fn real_codex_cancel_stops_the_run() {
+        let long = "Write a 2000-word essay about the history of the printing press.";
+        let Some((res, got)) = run_real_with(cli_request("codex", long, "default", vec![]), false, Some(2500)).await else { return };
+        if res.is_err() { return; }
+        assert_eq!(got.error.as_deref(), Some("CANCELLED"));
+    }
+
+    #[test]
+    fn parses_codex_json_lines() {
+        let msg = r#"{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"pong"}}"#;
+        assert_eq!(parse_line("codex", msg).0.as_deref(), Some("pong"));
+        let warn = r#"{"type":"item.completed","item":{"type":"error","message":"warning"}}"#;
+        assert_eq!(parse_line("codex", warn), (None, None, None));
+        let failed = r#"{"type":"turn.failed","error":{"message":"model not supported"}}"#;
+        assert_eq!(parse_line("codex", failed).2.as_deref(), Some("model not supported"));
+    }
+
     #[test]
     fn rejects_model_names_with_shell_or_flag_characters() {
         for bad in ["--dangerously-skip-permissions", "-p", "a b", "x;y", "m&n", ""] {
@@ -504,11 +689,11 @@ mod tests {
     #[test]
     fn parses_stream_json_lines() {
         let delta = r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}"#;
-        assert_eq!(parse_line(delta).0.as_deref(), Some("Hi"));
+        assert_eq!(parse_line("claude", delta).0.as_deref(), Some("Hi"));
         let result = r#"{"type":"result","is_error":false,"result":"Done"}"#;
-        assert_eq!(parse_line(result).1.as_deref(), Some("Done"));
+        assert_eq!(parse_line("claude", result).1.as_deref(), Some("Done"));
         let bad = r#"{"type":"result","is_error":true,"result":"Not logged in"}"#;
-        assert_eq!(parse_line(bad).2.as_deref(), Some("Not logged in"));
-        assert_eq!(parse_line("not json"), (None, None, None));
+        assert_eq!(parse_line("claude", bad).2.as_deref(), Some("Not logged in"));
+        assert_eq!(parse_line("claude", "not json"), (None, None, None));
     }
 }

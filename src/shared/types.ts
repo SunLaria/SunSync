@@ -7,7 +7,8 @@ export type ProviderId =
   | 'deepseek'
   | 'ollama'
   | 'lmstudio'
-  | 'claude_cli';
+  | 'claude_cli'
+  | 'codex_cli';
 
 export type CompanionPcBehavior = 'both' | 'companion_only' | 'ask';
 export type PanelDockPosition = 'left' | 'center' | 'right';

@@ -1,6 +1,6 @@
 import type { AppSettings, ProviderId } from '@shared/types';
 import { AnthropicProvider } from './anthropic';
-import { ClaudeCliProvider } from './claudeCli';
+import { CliProvider } from './cliProvider';
 import { GeminiProvider } from './gemini';
 import {
   discoverModelsForProvider,
@@ -54,7 +54,9 @@ export function createAIProvider(providerId: ProviderId, settings: AppSettings):
         baseUrl: settings.ollamaBaseUrl || 'http://127.0.0.1:11434',
       });
     case 'claude_cli':
-      return new ClaudeCliProvider();
+      return new CliProvider('claude_cli', 'claude');
+    case 'codex_cli':
+      return new CliProvider('codex_cli', 'codex');
     case 'lmstudio':
       return new OpenAICompatibleProvider({
         id: 'lmstudio',
