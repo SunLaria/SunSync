@@ -162,7 +162,7 @@ export const DiagnosticsAndUsageCard: React.FC<DiagnosticsAndUsageCardProps> = (
           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-black/10 bg-surface px-2.5 py-2 text-[11px] font-medium text-ink transition hover:border-accent hover:text-accent dark:border-white/10"
         >
           <Upload className="h-3.5 w-3.5" />
-          <span>{isHe ? 'ייבוא שיחות' : 'Import Chats'}</span>
+          <span>{isHe ? 'ייבוא שיחות (JSON)' : 'Import Chats (JSON)'}</span>
         </button>
         <input
           ref={importInputRef}
