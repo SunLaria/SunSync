@@ -60,7 +60,7 @@ try {
     New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
 
     Write-Host "[3/5] Packaging Portable Build (Zero-Install, No User Data)..." -ForegroundColor Cyan
-    $ExeSrc = Join-Path $Root "src-tauri\target\release\study-lens-ai.exe"
+    $ExeSrc = Join-Path $Root "src-tauri\target\release\sunsync.exe"
     Copy-Item $ExeSrc (Join-Path $PortableDir "SunSync.exe")
     Copy-Item $HelperSrc (Join-Path $PortableDir "SunSyncCapture.exe")
     Copy-Item $OpenHelperSrc (Join-Path $PortableDir "SunSyncOpen.exe")

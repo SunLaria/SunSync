@@ -9,7 +9,7 @@ fn find_main_executable() -> Option<PathBuf> {
 
     let candidate_names = [
         "SunSync.exe",
-        "study-lens-ai.exe",
+        "sunsync.exe",
     ];
 
     for name in &candidate_names {

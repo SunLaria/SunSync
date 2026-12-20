@@ -1,12 +1,12 @@
 [package]
-name = "study-lens-ai"
+name = "sunsync"
 version = "1.1.0"
 description = "Universal AI Study Assistant Overlay for Windows with Live Companion Sync"
-authors = ["StudyLens AI"]
+authors = ["SunSync"]
 edition = "2021"
 
 [lib]
-name = "study_lens_ai_lib"
+name = "sunsync_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

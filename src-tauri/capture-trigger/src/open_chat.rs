@@ -7,7 +7,7 @@ fn find_main_executable() -> Option<PathBuf> {
     let helper_exe = std::env::current_exe().ok()?;
     let helper_dir = helper_exe.parent()?;
 
-    let candidate_names = ["SunSync.exe", "study-lens-ai.exe"];
+    let candidate_names = ["SunSync.exe", "sunsync.exe"];
 
     for name in &candidate_names {
         let p = helper_dir.join(name);
