@@ -63,7 +63,7 @@ $TauriBuildArgs = @()
 if ($SigningKey) {
     $env:TAURI_SIGNING_PRIVATE_KEY = $SigningKey
     $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
-    $TauriBuildArgs += @("--config", '{"bundle":{"createUpdaterArtifacts":true}}')
+    $TauriBuildArgs += @("--config", (Join-Path $PSScriptRoot "updater-artifacts.conf.json"))
     Write-Host "Update signing key found: installers and the portable zip will be signed." -ForegroundColor DarkGray
 } else {
     Write-Warning "No update signing key found. Building WITHOUT in-app update artifacts (latest.json will not be created)."
