@@ -4,9 +4,52 @@ use image::codecs::png::{CompressionType, FilterType as PngFilterType, PngEncode
 use image::{imageops, DynamicImage, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
-use xcap::Monitor;
+use self::monitor::Monitor;
 
 use crate::window_utils::{MonitorRect, VirtualScreenBounds};
+
+/// Thin wrapper so the rest of the file does not care that xcap 0.2 (Windows) returns plain
+/// values while xcap 0.10 (macOS) returns `Result`s for every getter.
+mod monitor {
+    use image::RgbaImage;
+
+    pub struct Monitor(xcap::Monitor);
+
+    impl Monitor {
+        pub fn all() -> Result<Vec<Monitor>, String> {
+            xcap::Monitor::all()
+                .map(|v| v.into_iter().map(Monitor).collect())
+                .map_err(|e| e.to_string())
+        }
+        pub fn capture_image(&self) -> Result<RgbaImage, String> {
+            self.0.capture_image().map_err(|e| e.to_string())
+        }
+    }
+
+    #[cfg(windows)]
+    impl Monitor {
+        pub fn id(&self) -> u32 { self.0.id() }
+        pub fn name(&self) -> String { self.0.name().to_string() }
+        pub fn x(&self) -> i32 { self.0.x() }
+        pub fn y(&self) -> i32 { self.0.y() }
+        pub fn width(&self) -> u32 { self.0.width() }
+        pub fn height(&self) -> u32 { self.0.height() }
+        pub fn scale_factor(&self) -> f32 { self.0.scale_factor() }
+        pub fn is_primary(&self) -> bool { self.0.is_primary() }
+    }
+
+    #[cfg(not(windows))]
+    impl Monitor {
+        pub fn id(&self) -> u32 { self.0.id().unwrap_or(0) }
+        pub fn name(&self) -> String { self.0.name().unwrap_or_default() }
+        pub fn x(&self) -> i32 { self.0.x().unwrap_or(0) }
+        pub fn y(&self) -> i32 { self.0.y().unwrap_or(0) }
+        pub fn width(&self) -> u32 { self.0.width().unwrap_or(0) }
+        pub fn height(&self) -> u32 { self.0.height().unwrap_or(0) }
+        pub fn scale_factor(&self) -> f32 { self.0.scale_factor().unwrap_or(1.0) }
+        pub fn is_primary(&self) -> bool { self.0.is_primary().unwrap_or(false) }
+    }
+}
 
 /// In-memory frozen capture of the entire virtual desktop.
 pub struct CapturedVirtualScreen {
@@ -92,7 +135,7 @@ pub fn capture_virtual_screen() -> Result<CapturedVirtualScreen, String> {
         captured.push(CapturedMon {
             rect: MonitorRect {
                 id: mon.id(),
-                name: mon.name().to_string(),
+                name: mon.name(),
                 x,
                 y,
                 width,
@@ -246,7 +289,7 @@ pub fn get_virtual_screen_layout() -> Result<(VirtualScreenBounds, Vec<MonitorRe
 
         monitors_meta.push(MonitorRect {
             id: mon.id(),
-            name: mon.name().to_string(),
+            name: mon.name(),
             x,
             y,
             width,

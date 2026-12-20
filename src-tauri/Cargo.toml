@@ -32,7 +32,6 @@ anyhow = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 # DPI-aware multi-monitor capture & fast in-memory image processing
-xcap = "0.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 base64 = "0.22"
 
@@ -50,7 +49,9 @@ axum = { version = "0.8", features = ["ws"] }
 tower-http = { version = "0.6", features = ["cors", "fs"] }
 local-ip-address = "0.6"
 
+# xcap 0.2 does not compile on current macOS toolchains; Windows stays on the proven 0.2 API
 [target.'cfg(windows)'.dependencies]
+xcap = "0.2"
 # Must match the WebView2 bindings used by Tauri itself (PrintToPdf + crash recovery)
 webview2-com = "0.39"
 windows-core = "0.62"
@@ -76,6 +77,9 @@ windows = { version = "0.58", features = [
 [target.'cfg(windows)'.dependencies.keyring]
 version = "3"
 features = ["windows-native"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+xcap = "0.10"
 
 [target.'cfg(target_os = "macos")'.dependencies.keyring]
 version = "3"
