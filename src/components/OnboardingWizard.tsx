@@ -13,7 +13,6 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Layers,
   Loader2,
   ShieldCheck,
   Sparkles,
@@ -63,7 +62,7 @@ export const OnboardingWizard: React.FC = () => {
   const isRtl = t.dir === 'rtl';
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [choice, setChoice] = useState<WizardChoice>('google');
+  const [choice, setChoice] = useState<WizardChoice>('subscription');
   const [googleMode, setGoogleMode] = useState<GoogleAuthMode>('apikey');
   const [otherProvider, setOtherProvider] = useState<ProviderId>('openai');
   const [subProvider, setSubProvider] = useState<ProviderId>('claude_cli');
@@ -324,83 +323,105 @@ export const OnboardingWizard: React.FC = () => {
               <p className="mt-0.5 text-[11px] text-ink-secondary">{o.step1Sub}</p>
             </div>
 
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                onClick={() => setChoice('google')}
-                className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-start transition ${
-                  choice === 'google'
-                    ? 'border-accent bg-accent-soft/80 ring-1 ring-accent/40'
-                    : 'border-black/10 bg-surface-elevated hover:border-accent/40 dark:border-white/10'
-                }`}
-              >
-                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5 font-semibold text-ink">
-                    <span>Google / Gemini</span>
-                    <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] text-emerald-400">
-                      {settings.language === 'he' ? 'מומלץ · חינם' : 'Recommended · Free'}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-ink-secondary">
-                    {settings.language === 'he'
-                      ? 'מפתח Gemini API מ-Google AI Studio (ישירות מול Google) או Google Cloud OAuth.'
-                      : 'Gemini API Key from Google AI Studio (direct to Google) or Google Cloud OAuth.'}
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setChoice('ollama')}
-                className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-start transition ${
-                  choice === 'ollama'
-                    ? 'border-accent bg-accent-soft/80 ring-1 ring-accent/40'
-                    : 'border-black/10 bg-surface-elevated hover:border-accent/40 dark:border-white/10'
-                }`}
-              >
-                <Cpu className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-ink">{o.ollamaTitle}</div>
-                  <div className="mt-0.5 text-[11px] text-ink-secondary">{o.ollamaDesc}</div>
-                </div>
-              </button>
-
+            <div className="space-y-3">
               <button
                 type="button"
                 onClick={() => setChoice('subscription')}
-                className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-start transition ${
+                className={`group flex w-full items-start gap-3.5 rounded-2xl border p-4 text-start transition ${
                   choice === 'subscription'
-                    ? 'border-accent bg-accent-soft/80 ring-1 ring-accent/40'
-                    : 'border-black/10 bg-surface-elevated hover:border-accent/40 dark:border-white/10'
+                    ? 'border-accent bg-accent-soft/70 shadow-[0_0_0_1px_rgba(99,102,241,0.35),0_8px_24px_-12px_rgba(99,102,241,0.55)]'
+                    : 'border-black/10 bg-surface-elevated hover:-translate-y-px hover:border-accent/40 dark:border-white/10'
                 }`}
               >
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+                    choice === 'subscription' ? 'bg-accent text-white' : 'bg-accent-soft text-accent'
+                  }`}
+                >
+                  <ShieldCheck className="h-5 w-5" />
+                </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-ink">
-                    {settings.language === 'he' ? 'המנוי שלי (Claude / ChatGPT / Gemini)' : 'My subscription (Claude / ChatGPT / Gemini)'}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[13px] font-semibold text-ink">{settings.language === 'he' ? 'חשבון מנוי (CLI)' : 'Subscription account (CLI)'}</span>
+                    {<span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-400">{settings.language === 'he' ? 'מומלץ' : 'Recommended'}</span>}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-ink-secondary">
-                    {settings.language === 'he'
-                      ? 'בלי טוקנים: משתמש בחשבון המנוי שכבר מחובר ב-CLI של הספק.'
-                      : 'No tokens: uses the subscription account already signed in to the provider\'s CLI.'}
+                  <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">{settings.language === 'he' ? 'בלי טוקנים: משתמשים במנוי שכבר יש לכם, דרך ה-CLI של הספק.' : 'No tokens: use the plan you already pay for, through the provider\'s CLI.'}</div>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {['Claude', 'ChatGPT', 'Gemini'].map((c) => (
+                      <span
+                        key={c}
+                        className="rounded-full bg-black/5 px-2 py-0.5 text-[10px] font-medium text-ink-secondary dark:bg-white/[0.07]"
+                      >
+                        {c}
+                      </span>
+                    ))}
                   </div>
                 </div>
               </button>
-
               <button
                 type="button"
-                onClick={() => setChoice('other_api')}
-                className={`flex w-full items-start gap-3 rounded-xl border p-3.5 text-start transition ${
-                  choice === 'other_api'
-                    ? 'border-accent bg-accent-soft/80 ring-1 ring-accent/40'
-                    : 'border-black/10 bg-surface-elevated hover:border-accent/40 dark:border-white/10'
+                onClick={() => { if (choice !== 'google' && choice !== 'other_api') setChoice('google'); }}
+                className={`group flex w-full items-start gap-3.5 rounded-2xl border p-4 text-start transition ${
+                  (choice === 'google' || choice === 'other_api')
+                    ? 'border-accent bg-accent-soft/70 shadow-[0_0_0_1px_rgba(99,102,241,0.35),0_8px_24px_-12px_rgba(99,102,241,0.55)]'
+                    : 'border-black/10 bg-surface-elevated hover:-translate-y-px hover:border-accent/40 dark:border-white/10'
                 }`}
               >
-                <Layers className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+                    (choice === 'google' || choice === 'other_api') ? 'bg-accent text-white' : 'bg-accent-soft text-accent'
+                  }`}
+                >
+                  <KeyRound className="h-5 w-5" />
+                </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-ink">{o.otherTitle}</div>
-                  <div className="mt-0.5 text-[11px] text-ink-secondary">{o.otherDesc}</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[13px] font-semibold text-ink">{settings.language === 'he' ? 'מפתח API (טוקן)' : 'API key (token)'}</span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">{settings.language === 'he' ? 'מדביקים מפתח API ומשלמים לפי שימוש. מתאים לכל ספק.' : 'Paste an API key and pay per use. Works with any provider.'}</div>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {['Gemini', 'OpenAI', 'Claude', 'OpenRouter', 'DeepSeek'].map((c) => (
+                      <span
+                        key={c}
+                        className="rounded-full bg-black/5 px-2 py-0.5 text-[10px] font-medium text-ink-secondary dark:bg-white/[0.07]"
+                      >
+                        {c}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChoice('ollama')}
+                className={`group flex w-full items-start gap-3.5 rounded-2xl border p-4 text-start transition ${
+                  choice === 'ollama'
+                    ? 'border-accent bg-accent-soft/70 shadow-[0_0_0_1px_rgba(99,102,241,0.35),0_8px_24px_-12px_rgba(99,102,241,0.55)]'
+                    : 'border-black/10 bg-surface-elevated hover:-translate-y-px hover:border-accent/40 dark:border-white/10'
+                }`}
+              >
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition ${
+                    choice === 'ollama' ? 'bg-accent text-white' : 'bg-accent-soft text-accent'
+                  }`}
+                >
+                  <Cpu className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[13px] font-semibold text-ink">{settings.language === 'he' ? 'AI מקומי' : 'Local AI'}</span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] leading-relaxed text-ink-secondary">{settings.language === 'he' ? '100% אופליין וחינמי על המחשב שלכם, בלי חשבון ובלי מפתח.' : '100% offline and free on your computer, no account or key.'}</div>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {['Ollama', 'LM Studio'].map((c) => (
+                      <span
+                        key={c}
+                        className="rounded-full bg-black/5 px-2 py-0.5 text-[10px] font-medium text-ink-secondary dark:bg-white/[0.07]"
+                      >
+                        {c}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </button>
             </div>
@@ -409,6 +430,39 @@ export const OnboardingWizard: React.FC = () => {
 
         {step === 2 && (
           <div className="space-y-4">
+            {(choice === 'google' || choice === 'other_api') && (
+              <div className="space-y-1.5">
+                <label className="block font-semibold text-ink">{o.chooseProvider}</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['gemini_apikey', ...OTHER_PROVIDERS] as ProviderId[]).map((pid) => {
+                    const isGem = pid === 'gemini_apikey';
+                    const active = isGem ? choice === 'google' : choice === 'other_api' && otherProvider === pid;
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        onClick={() => {
+                          if (isGem) setChoice('google');
+                          else {
+                            setChoice('other_api');
+                            setOtherProvider(pid);
+                          }
+                          setTestResult(null);
+                        }}
+                        className={`rounded-xl border px-2 py-2 text-center text-[11.5px] font-semibold transition ${
+                          active
+                            ? 'border-accent bg-accent-soft text-ink ring-1 ring-accent/40'
+                            : 'border-black/10 bg-surface-elevated text-ink-secondary hover:border-accent/40 dark:border-white/10'
+                        }`}
+                      >
+                        {isGem ? 'Gemini' : PROVIDER_CATALOG[pid].shortName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {choice === 'google' && (
               <div className="space-y-3.5">
                 {/* Unified 2-mode Google / Gemini Switcher (Direct API Key vs Google Cloud OAuth) */}
@@ -553,32 +607,6 @@ export const OnboardingWizard: React.FC = () => {
 
             {choice === 'other_api' && (
               <>
-                <div className="space-y-1.5">
-                  <label className="block font-semibold text-ink">{o.chooseProvider}</label>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {OTHER_PROVIDERS.map((pid) => {
-                      const meta = PROVIDER_CATALOG[pid];
-                      return (
-                        <button
-                          key={pid}
-                          type="button"
-                          onClick={() => {
-                            setOtherProvider(pid);
-                            setTestResult(null);
-                          }}
-                          className={`rounded-xl border px-3 py-2 text-start font-medium transition ${
-                            otherProvider === pid
-                              ? 'border-accent bg-accent-soft text-ink'
-                              : 'border-black/10 bg-surface-elevated text-ink-secondary dark:border-white/10'
-                          }`}
-                        >
-                          {meta.shortName}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
                 <div>
                   <div className="text-sm font-semibold text-ink">
                     {o.enterTokenTitle(resolvedMeta.shortName)}
