@@ -136,7 +136,7 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
                     const isCurrentProvider = settings.activeProvider === pid;
                     const isConfigured = configuredProviders.includes(pid);
                     const verifiedSet = new Set(verifiedModels[pid] ?? []);
-                    const unavailSet = new Set(unavailableModels[pid] ?? []);
+                    const unavailSet = new Set(PROVIDER_CATALOG[pid].cli ? [] : (unavailableModels[pid] ?? []));
                     const displayName =
                       pid === 'gemini_apikey' || pid === 'gemini_oauth'
                         ? 'Google Gemini'

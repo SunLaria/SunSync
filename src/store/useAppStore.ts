@@ -57,7 +57,7 @@ import {
   recordUsageEntry,
   summarizeUsage,
 } from '@/services/ai/usageTracker';
-import type { ModelOption } from '@/services/ai/types';
+import { PROVIDER_CATALOG, type ModelOption } from '@/services/ai/types';
 
 export interface RoutingNotice {
   conversationId: string;
@@ -398,7 +398,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   refreshConfiguredProviders: async () => {
-    const [hasGemini, hasOpenAI, hasAnthropic, hasOpenRouter, hasDeepSeek, googleAuth, claudeCli, codexCli] =
+    const [hasGemini, hasOpenAI, hasAnthropic, hasOpenRouter, hasDeepSeek, googleAuth, claudeCli, codexCli, agyCli] =
       await Promise.all([
         tauriApi.hasSecret('gemini_api_key').catch(() => false),
         tauriApi.hasSecret('openai_api_key').catch(() => false),
@@ -408,6 +408,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         tauriApi.googleOAuthStatus().catch(() => get().googleAuth),
         tauriApi.cliDetect('claude').catch(() => ({ found: false })),
         tauriApi.cliDetect('codex').catch(() => ({ found: false })),
+        tauriApi.cliDetect('agy').catch(() => ({ found: false })),
       ]);
 
     const dyn = get().dynamicModels;
@@ -422,11 +423,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if ((dyn.lmstudio?.length ?? 0) > 0) configured.push('lmstudio');
     if (claudeCli.found) configured.push('claude_cli');
     if (codexCli.found) configured.push('codex_cli');
+    if (agyCli.found) configured.push('gemini_cli');
 
     set({ configuredProviders: configured, googleAuth });
   },
 
   recordModelProbeResults: async (providerId, working = [], unavailable = []) => {
+    // Subscription CLIs: never remember models as unavailable (a quota hit is temporary)
+    if (PROVIDER_CATALOG[providerId].cli) unavailable = [];
     const prevVerified = get().verifiedModels[providerId] ?? [];
     const prevUnavail = get().unavailableModels[providerId] ?? [];
 

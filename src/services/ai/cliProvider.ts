@@ -94,9 +94,9 @@ async function runCli(
   });
 }
 
-export type CliName = 'claude' | 'codex' | 'gemini';
+export type CliName = 'claude' | 'codex' | 'agy';
 
-const CLI_LABEL: Record<CliName, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
+const CLI_LABEL: Record<CliName, string> = { claude: 'Claude', codex: 'Codex', agy: 'Antigravity' };
 
 export class CliProvider implements AIProvider {
   constructor(

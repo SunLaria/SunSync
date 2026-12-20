@@ -60,7 +60,7 @@ export interface ProviderMeta {
   usesGoogleOAuth?: boolean;
   isLocal?: boolean;
   /** Runs through the user's own signed-in CLI (subscription) instead of an HTTP API. */
-  cli?: 'claude' | 'codex' | 'gemini';
+  cli?: 'claude' | 'codex' | 'agy';
   /** One-line install/sign-in instructions shown in Settings. */
   cliSetup?: string;
   defaultModel: string;
@@ -219,6 +219,23 @@ export const PROVIDER_CATALOG: Record<ProviderId, ProviderMeta> = {
     cliSetup: 'npm i -g @openai/codex  →  run: codex login  (sign in with ChatGPT)',
     defaultModel: 'default',
     models: [{ id: 'default', label: 'Codex default (your ChatGPT plan)', supportsVision: true, badge: '#1' }],
+  },
+  gemini_cli: {
+    id: 'gemini_cli',
+    name: 'Google subscription (via Antigravity CLI)',
+    shortName: 'Antigravity CLI',
+    requiresKey: false,
+    isLocal: false,
+    cli: 'agy',
+    cliSetup: 'Antigravity IDE includes the CLI  →  run: agy login  (sign in with Google)',
+    // Hydrogen is the fast "flash" tier; the full list (Neon, Carbon, Claude…) is read from the CLI
+    defaultModel: 'gemini-4-hydrogen-medium',
+    models: [
+      { id: 'gemini-4-hydrogen-medium', label: 'Gemini Hydrogen (Medium)', supportsVision: true, badge: 'מהיר' },
+      { id: 'gemini-4-hydrogen-low', label: 'Gemini Hydrogen (Low)', supportsVision: true, badge: 'מהיר' },
+      { id: 'gemini-4-neon-medium', label: 'Gemini Neon (Medium)', supportsVision: true, badge: 'חכם' },
+      { id: 'gemini-4-carbon-medium', label: 'Gemini Carbon (Medium)', supportsVision: true, badge: 'הכי חזק' },
+    ],
   },
   lmstudio: {
     id: 'lmstudio',

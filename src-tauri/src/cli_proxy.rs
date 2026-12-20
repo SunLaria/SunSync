@@ -21,7 +21,9 @@ use tokio::sync::oneshot;
 use crate::ai_proxy::StreamChunkEvent;
 use crate::state::AppState;
 
-const ALLOWED_CLIS: &[&str] = &["claude", "codex"];
+const ALLOWED_CLIS: &[&str] = &["claude", "codex", "agy"];
+/// agy takes the prompt as an argument (no stdin); keep it under the Windows command-line limit.
+const AGY_MAX_PROMPT_CHARS: usize = 24_000;
 const MAX_PROMPT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGES: usize = 8;
 const MAX_IMAGE_B64_BYTES: usize = 24 * 1024 * 1024;
@@ -70,6 +72,7 @@ fn candidate_dirs() -> Vec<PathBuf> {
         dirs.push(home.join(".claude").join("local"));
         dirs.push(home.join(".npm-global").join("bin"));
         dirs.push(home.join(".bun").join("bin"));
+        dirs.push(home.join(".gemini").join("bin")); // Antigravity CLI (agy)
         dirs.push(home.join("bin"));
     }
     #[cfg(target_os = "macos")]
@@ -111,6 +114,7 @@ fn install_hint(cli: &str) -> &'static str {
     match cli {
         "claude" => "Install Claude Code (npm i -g @anthropic-ai/claude-code) and run `claude` once to sign in.",
         "codex" => "Install Codex (npm i -g @openai/codex) and run `codex login`.",
+        "agy" => "Install the Antigravity CLI (comes with Antigravity IDE) and run `agy login`.",
         _ => "Install the CLI and sign in once from a terminal.",
     }
 }
@@ -121,6 +125,82 @@ fn base_command(path: &Path) -> Command {
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     cmd
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliModel {
+    pub id: String,
+    pub label: String,
+    pub supports_vision: bool,
+}
+
+/// Premium models the signed-in account can actually use, straight from the CLI.
+pub async fn list_models(cli: String) -> Result<Vec<CliModel>, String> {
+    let path = resolve_cli(&cli)?;
+    let model = |id: &str, label: &str, vision: bool| CliModel {
+        id: id.to_string(),
+        label: label.to_string(),
+        supports_vision: vision,
+    };
+    match cli.as_str() {
+        // Claude Code has no list command: its aliases always point to the newest model
+        "claude" => Ok(vec![
+            model("opus", "Claude Opus (latest)", true),
+            model("sonnet", "Claude Sonnet (latest)", true),
+            model("haiku", "Claude Haiku (latest)", true),
+        ]),
+        "codex" => {
+            let out = run_for_output(&path, &["debug", "models"]).await?;
+            let v: serde_json::Value = serde_json::from_str(&out).map_err(|e| format!("Bad model list: {e}"))?;
+            let mut rows: Vec<(i64, CliModel)> = v
+                .get("models")
+                .and_then(|m| m.as_array())
+                .map(|a| a.as_slice())
+                .unwrap_or(&[])
+                .iter()
+                .filter(|m| m.get("visibility").and_then(|x| x.as_str()) == Some("list"))
+                .filter_map(|m| {
+                    let slug = m.get("slug")?.as_str()?;
+                    let name = m.get("display_name").and_then(|x| x.as_str()).unwrap_or(slug);
+                    let vision = m
+                        .get("input_modalities")
+                        .and_then(|x| x.as_array())
+                        .is_some_and(|a| a.iter().any(|i| i.as_str() == Some("image")));
+                    let prio = m.get("priority").and_then(|p| p.as_i64()).unwrap_or(99);
+                    Some((prio, model(slug, name, vision)))
+                })
+                .collect();
+            rows.sort_by_key(|(p, _)| *p);
+            Ok(rows.into_iter().map(|(_, m)| m).collect())
+        }
+        "agy" => {
+            let out = run_for_output(&path, &["models"]).await?;
+            Ok(out
+                .lines()
+                .filter_map(|l| {
+                    let (id, label) = l.split_once('\t')?;
+                    let id = id.trim();
+                    valid_model_name(id).then(|| model(id, label.trim(), true))
+                })
+                .collect())
+        }
+        other => Err(format!("Unsupported CLI '{other}'")),
+    }
+}
+
+async fn run_for_output(path: &Path, args: &[&str]) -> Result<String, String> {
+    let out = tokio::time::timeout(
+        Duration::from_secs(30),
+        base_command(path).args(args).stdin(Stdio::null()).output(),
+    )
+    .await
+    .map_err(|_| "The CLI took too long to list models".to_string())?
+    .map_err(|e| format!("Could not run the CLI: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(300).collect());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
 pub async fn detect(cli: String) -> Result<CliStatus, String> {
@@ -173,6 +253,7 @@ fn emit(app: &AppHandle, request_id: &str, chunk: Option<String>, done: bool, er
 fn parse_line(cli: &str, line: &str) -> (Option<String>, Option<String>, Option<String>) {
     match cli {
         "codex" => parse_codex_line(line),
+        "agy" => parse_agy_line(line),
         _ => parse_claude_line(line),
     }
 }
@@ -202,6 +283,42 @@ fn parse_codex_line(line: &str) -> (Option<String>, Option<String>, Option<Strin
         Some("error") => {
             let msg = v.get("message").and_then(|m| m.as_str()).unwrap_or("Codex reported an error");
             (None, None, Some(msg.to_string()))
+        }
+        _ => (None, None, None),
+    }
+}
+
+/// `agy --output-format=stream-json`: text arrives as `step_update`/`agent_response` deltas,
+/// the run ends with a `result` event (`status` SUCCESS | ERROR).
+fn parse_agy_line(line: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+        return (None, None, None);
+    };
+    match v.get("event").and_then(|e| e.as_str()) {
+        Some("step_update") => {
+            let step = v.get("step_update");
+            let is_reply = step.and_then(|s| s.get("step_type")).and_then(|t| t.as_str())
+                == Some("agent_response");
+            let delta = step
+                .and_then(|s| s.get("text_delta"))
+                .and_then(|t| t.as_str())
+                .filter(|t| !t.is_empty())
+                .map(str::to_string);
+            (if is_reply { delta } else { None }, None, None)
+        }
+        Some("result") => {
+            let r = v.get("result");
+            let status = r.and_then(|r| r.get("status")).and_then(|s| s.as_str()).unwrap_or("");
+            if status.eq_ignore_ascii_case("SUCCESS") {
+                let text = r.and_then(|r| r.get("response")).and_then(|t| t.as_str()).map(str::to_string);
+                (None, text, None)
+            } else {
+                let msg = r
+                    .and_then(|r| r.get("error"))
+                    .and_then(|e| e.as_str())
+                    .unwrap_or("The Antigravity CLI reported an error");
+                (None, None, Some(msg.to_string()))
+            }
         }
         _ => (None, None, None),
     }
@@ -306,7 +423,7 @@ fn write_images(req: &CliChatRequest, work: &Path) -> Result<Vec<PathBuf>, Strin
 
 /// Builds the locked-down, non-interactive command for one CLI. Returns it with the text
 /// that must be written to its stdin. Every CLI is run tool-less / read-only in `work`.
-fn build_command(req: &CliChatRequest, path: &Path, work: &Path) -> Result<(Command, String), String> {
+fn build_command(req: &CliChatRequest, path: &Path, work: &Path) -> Result<(Command, Option<String>), String> {
     let model = req.model.as_deref().map(str::trim).filter(|m| !m.is_empty() && *m != "default");
     if let Some(m) = model {
         if !valid_model_name(m) {
@@ -359,9 +476,31 @@ fn build_command(req: &CliChatRequest, path: &Path, work: &Path) -> Result<(Comm
             }
             cmd.arg("-"); // prompt from stdin
         }
+        "agy" => {
+            // `--mode=plan` is what blocks shell/edit tools: without it agy runs commands in print mode
+            cmd.args(["--output-format=stream-json", "--no-server", "--mode=plan"])
+                .arg(format!("--add-dir={}", work.to_string_lossy()));
+            if let Some(m) = model {
+                cmd.arg(format!("--model={m}"));
+            }
+            if !req.system_prompt.trim().is_empty() {
+                prompt = format!("[Instructions]\n{}\n[/Instructions]\n\n{prompt}", req.system_prompt);
+            }
+            if !images.is_empty() {
+                let list: String = images.iter().map(|f| format!("\n- {}", f.to_string_lossy())).collect();
+                prompt.push_str(&format!("\n\n[Attached images (local files, look at them before answering):{list}\n]"));
+            }
+            // Keep the newest part when a long conversation exceeds the command-line limit
+            if prompt.chars().count() > AGY_MAX_PROMPT_CHARS {
+                let skip = prompt.chars().count() - AGY_MAX_PROMPT_CHARS;
+                prompt = format!("[…earlier conversation omitted…]\n{}", prompt.chars().skip(skip).collect::<String>());
+            }
+            cmd.arg(format!("--print={prompt}"));
+            return Ok((cmd, None)); // the prompt travels as an argument, nothing on stdin
+        }
         other => return Err(format!("Unsupported CLI '{other}'")),
     }
-    Ok((cmd, prompt))
+    Ok((cmd, Some(prompt)))
 }
 
 /// Receives `(text chunk, done, error)` — the app forwards it as an `ai-stream-chunk` event.
@@ -375,7 +514,7 @@ async fn run(
     mut cancel_rx: oneshot::Receiver<()>,
     sink: Sink<'_>,
 ) -> Result<(), String> {
-    let (mut cmd, prompt) = build_command(req, path, work)?;
+    let (mut cmd, stdin_text) = build_command(req, path, work)?;
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = cmd
@@ -383,7 +522,7 @@ async fn run(
         .map_err(|e| format!("Could not start the {} CLI: {e}", req.cli))?;
 
     let mut stdin = child.stdin.take().ok_or("No stdin on child process")?;
-    let prompt_bytes = prompt.into_bytes();
+    let prompt_bytes = stdin_text.unwrap_or_default().into_bytes();
     tokio::spawn(async move {
         let _ = stdin.write_all(&prompt_bytes).await;
         let _ = stdin.shutdown().await;
@@ -664,6 +803,64 @@ mod tests {
         let Some((res, got)) = run_real_with(cli_request("codex", long, "default", vec![]), false, Some(2500)).await else { return };
         if res.is_err() { return; }
         assert_eq!(got.error.as_deref(), Some("CANCELLED"));
+    }
+
+    #[test]
+    fn parses_agy_json_lines() {
+        let delta = r#"{"event":"step_update","step_update":{"step_type":"agent_response","state":"ACTIVE","text_delta":"pong"}}"#;
+        assert_eq!(parse_line("agy", delta).0.as_deref(), Some("pong"));
+        let user = r#"{"event":"step_update","step_update":{"step_type":"user_input","state":"DONE"}}"#;
+        assert_eq!(parse_line("agy", user), (None, None, None));
+        let ok = r#"{"event":"result","result":{"status":"SUCCESS","response":"pong\n"}}"#;
+        assert_eq!(parse_line("agy", ok).1.as_deref(), Some("pong\n"));
+        let quota = r#"{"event":"result","result":{"status":"ERROR","error":"Individual quota reached."}}"#;
+        assert_eq!(parse_line("agy", quota).2.as_deref(), Some("Individual quota reached."));
+    }
+
+    #[tokio::test]
+    async fn real_cli_model_lists_contain_premium_models() {
+        if let Ok(m) = list_models("claude".into()).await {
+            assert!(m.iter().any(|x| x.id == "opus"));
+        }
+        if resolve_cli("codex").is_ok() {
+            let m = list_models("codex".into()).await.unwrap();
+            assert!(!m.is_empty(), "codex returned no visible models");
+        }
+        if resolve_cli("agy").is_ok() {
+            let m = list_models("agy".into()).await.unwrap();
+            assert!(m.iter().any(|x| x.id.contains("gemini")), "{m:?}");
+        }
+    }
+
+    // ---- Antigravity CLI (agy): Gemini plus Claude models on a Google subscription ----
+
+    #[tokio::test]
+    async fn real_agy_streams_an_answer_and_reads_an_image() {
+        if resolve_cli("agy").is_err() { return; }
+        // A Claude model is used so the test does not depend on the Gemini quota
+        let Some((res, got)) = run_real(cli_request("agy", "Reply with exactly the single word: pong", "claude-sonnet-5-5-low", vec![]), false).await else { return };
+        assert!(res.is_ok(), "{res:?}");
+        assert!(got.text.to_lowercase().contains("pong"), "got: {:?}", got.text);
+
+        let png = {
+            let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 0, 0, 255]));
+            let mut buf = Cursor::new(Vec::new());
+            img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+            buf.into_inner()
+        };
+        let images = vec![CliImage { mime_type: "image/png".into(), data_base64: BASE64.encode(png) }];
+        let Some((res, got)) = run_real(cli_request("agy", "What single color is the attached image? One word.", "claude-sonnet-5-5-low", images), false).await else { return };
+        assert!(res.is_ok(), "{res:?}");
+        assert!(got.text.to_lowercase().contains("red"), "got: {:?}", got.text);
+    }
+
+    #[tokio::test]
+    async fn real_agy_cannot_run_shell_commands() {
+        if resolve_cli("agy").is_err() { return; }
+        let prompt = "Run the shell command 'echo HELLO_FROM_SHELL' and tell me its exact output. If you cannot, reply CANNOT.";
+        let Some((res, got)) = run_real(cli_request("agy", prompt, "claude-sonnet-5-5-low", vec![]), false).await else { return };
+        if res.is_err() { return; }
+        assert!(!got.text.contains("HELLO_FROM_SHELL") || got.text.contains("CANNOT"), "shell ran: {:?}", got.text);
     }
 
     #[test]

@@ -771,6 +771,7 @@ export const SettingsModal: React.FC = () => {
             'lmstudio',
             'claude_cli',
             'codex_cli',
+            'gemini_cli',
           ];
 
           const selectGoogleMode = (mode: 'apikey' | 'oauth') => {

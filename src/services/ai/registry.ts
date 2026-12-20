@@ -57,6 +57,8 @@ export function createAIProvider(providerId: ProviderId, settings: AppSettings):
       return new CliProvider('claude_cli', 'claude');
     case 'codex_cli':
       return new CliProvider('codex_cli', 'codex');
+    case 'gemini_cli':
+      return new CliProvider('gemini_cli', 'agy');
     case 'lmstudio':
       return new OpenAICompatibleProvider({
         id: 'lmstudio',
@@ -305,8 +307,10 @@ export async function streamWithPriorityFallback(
   }
 ): Promise<AICompletionResult> {
   const provider = createAIProvider(providerId, settings);
-  // A local model may need a minute to load; switching to another one would only reload again
-  if (PROVIDER_CATALOG[providerId].isLocal) {
+  // A local model may need a minute to load; switching to another one would only reload again.
+  // Subscription CLIs never hop between models either: a quota error is the account's state,
+  // not a broken model, so it is shown as is and no model is ever marked "unavailable".
+  if (PROVIDER_CATALOG[providerId].isLocal || PROVIDER_CATALOG[providerId].cli) {
     return provider.streamChat({ ...req, timeoutMs: 180_000 });
   }
   const models = getEffectiveModels(providerId, dynamicModels);

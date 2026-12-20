@@ -28,7 +28,7 @@ export const TokenBudgetCard: React.FC<TokenBudgetCardProps> = ({ selectedProvid
   const [capDraft, setCapDraft] = useState(String(settings.monthlyBudgetUsd));
   const [confirmReset, setConfirmReset] = useState(false);
 
-  const isLocal = selectedProvider === 'ollama' || selectedProvider === 'lmstudio' || selectedProvider === 'claude_cli' || selectedProvider === 'codex_cli';
+  const isLocal = selectedProvider === 'ollama' || selectedProvider === 'lmstudio' || selectedProvider === 'claude_cli' || selectedProvider === 'codex_cli' || selectedProvider === 'gemini_cli';
 
   const refreshUsage = async () => {
     const entries = await loadUsageEntries();

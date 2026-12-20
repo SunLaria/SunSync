@@ -8,7 +8,8 @@ export type ProviderId =
   | 'ollama'
   | 'lmstudio'
   | 'claude_cli'
-  | 'codex_cli';
+  | 'codex_cli'
+  | 'gemini_cli';
 
 export type CompanionPcBehavior = 'both' | 'companion_only' | 'ask';
 export type PanelDockPosition = 'left' | 'center' | 'right';

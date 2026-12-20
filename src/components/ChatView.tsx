@@ -28,7 +28,7 @@ import { usePenScroll } from '@shared/usePenScroll';
 import type { ThinkingLevel } from '@shared/types';
 import { tauriApi } from '@/lib/tauri';
 import { getEffectiveModels } from '@/services/ai/modelDiscovery';
-import { modelSupportsThinking } from '@/services/ai/types';
+import { modelSupportsThinking, PROVIDER_CATALOG } from '@/services/ai/types';
 import { useAppStore } from '@/store/useAppStore';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -1048,7 +1048,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                       const seenKey = new Set<string>();
                       for (const pid of configuredProviders) {
                         const verified = verifiedModels[pid] ?? [];
-                        const unavail = new Set(unavailableModels[pid] ?? []);
+                        // Subscription CLIs: a quota hit must never hide the models you pay for
+                        const unavail = new Set(PROVIDER_CATALOG[pid].cli ? [] : (unavailableModels[pid] ?? []));
                         const all = getEffectiveModels(pid, dynamicModels);
                         // Put verified working models first, then non-blocked fallback models
                         for (const mid of verified) {

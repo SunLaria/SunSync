@@ -168,6 +168,10 @@ export const tauriApi = {
   aiProxyStream: (req: ProxyRequestPayload) => invoke<void>('ai_proxy_stream', { req }),
   runPlatformSelftest: (full: boolean): Promise<string[]> =>
     isTauriRuntime() ? invoke<string[]>('run_platform_selftest', { full }) : Promise.resolve([]),
+  cliListModels: (
+    cli: string
+  ): Promise<Array<{ id: string; label: string; supportsVision: boolean }>> =>
+    isTauriRuntime() ? invoke('cli_list_models', { cli }) : Promise.resolve([]),
   cliDetect: (cli: string): Promise<{ found: boolean; path: string | null; version: string | null }> =>
     isTauriRuntime()
       ? invoke('cli_detect', { cli })

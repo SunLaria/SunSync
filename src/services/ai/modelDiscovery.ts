@@ -6,6 +6,21 @@ import { fetchOllamaModels } from './openai';
 import { transportRequest } from './transport';
 import { PROVIDER_CATALOG, type ModelOption } from './types';
 
+/** Premium models the signed-in subscription really offers, read from the local CLI. */
+async function discoverCliModels(providerId: ProviderId): Promise<ModelOption[]> {
+  const cli = PROVIDER_CATALOG[providerId].cli;
+  if (!cli) return [];
+  const status = await tauriApi.cliDetect(cli).catch(() => null);
+  if (!status?.found) return [];
+  const rows = await tauriApi.cliListModels(cli).catch(() => []);
+  return rows.map((m, i) => ({
+    id: m.id,
+    label: m.label,
+    supportsVision: m.supportsVision,
+    badge: i === 0 ? '#1' : undefined,
+  }));
+}
+
 export type DynamicModelMap = Partial<Record<ProviderId, ModelOption[]>>;
 
 /**
@@ -395,7 +410,8 @@ export async function discoverModelsForProvider(
     }
     case 'claude_cli':
     case 'codex_cli':
-      return []; // fixed aliases (opus / sonnet / haiku) always resolve to the latest model
+    case 'gemini_cli':
+      return discoverCliModels(providerId); // fixed aliases (opus / sonnet / haiku) always resolve to the latest model
   }
 }
 
@@ -414,6 +430,9 @@ export async function discoverAllConfiguredModels(
     'openrouter',
     'ollama',
     'lmstudio',
+    'claude_cli',
+    'codex_cli',
+    'gemini_cli',
   ];
 
   const settled = await Promise.allSettled(
