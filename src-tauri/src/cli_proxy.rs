@@ -26,6 +26,10 @@ const MAX_PROMPT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGES: usize = 8;
 const MAX_IMAGE_B64_BYTES: usize = 24 * 1024 * 1024;
 const DEFAULT_TIMEOUT_SECS: u64 = 300;
+#[cfg(not(test))]
+const MIN_TIMEOUT_MS: u64 = 10_000;
+#[cfg(test)]
+const MIN_TIMEOUT_MS: u64 = 200;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -205,7 +209,18 @@ pub async fn stream_chat(
     if let Err(e) = std::fs::create_dir_all(&work) {
         return fail(&app, format!("Could not create a temp folder: {e}"));
     }
-    let result = run(&app, state, &req, &path, &work).await;
+    let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
+    match state.stream_cancels.lock() {
+        Ok(mut c) => {
+            c.insert(request_id.clone(), cancel_tx);
+        }
+        Err(e) => return fail(&app, e.to_string()),
+    }
+    let sink = |chunk: Option<String>, done: bool, error: Option<String>| {
+        emit(&app, &request_id, chunk, done, error)
+    };
+    let result = run(&req, &path, &work, cancel_rx, &sink).await;
+    clear_cancel(state, &request_id);
     let _ = std::fs::remove_dir_all(&work);
     match result {
         Ok(()) => Ok(()),
@@ -213,15 +228,27 @@ pub async fn stream_chat(
     }
 }
 
+/// Model names are passed to the CLI as an argument: never let one look like a flag.
+fn valid_model_name(model: &str) -> bool {
+    !model.is_empty()
+        && !model.starts_with('-')
+        && model.len() <= 64
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '[' | ']'))
+}
+
+/// Receives `(text chunk, done, error)` — the app forwards it as an `ai-stream-chunk` event.
+type Sink<'a> = &'a (dyn Fn(Option<String>, bool, Option<String>) + Sync);
+
+/// The CLI run itself, independent of Tauri so it can be tested against the real `claude`.
 async fn run(
-    app: &AppHandle,
-    state: &AppState,
     req: &CliChatRequest,
     path: &Path,
     work: &Path,
+    mut cancel_rx: oneshot::Receiver<()>,
+    sink: Sink<'_>,
 ) -> Result<(), String> {
-    let request_id = &req.request_id;
-
     let mut prompt = req.prompt.clone();
     let mut image_note = String::new();
     for (i, img) in req.images.iter().enumerate() {
@@ -247,10 +274,7 @@ async fn run(
         // No MCP connectors, skills or saved sessions: this is a plain, tool-less chat completion
         .args(["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
     if let Some(model) = req.model.as_deref().filter(|m| !m.trim().is_empty()) {
-        if !model
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '[' | ']'))
-        {
+        if !valid_model_name(model) {
             return Err("Invalid model name".into());
         }
         cmd.args(["--model", model]);
@@ -284,15 +308,8 @@ async fn run(
         buf
     });
 
-    let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
-    state
-        .stream_cancels
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(request_id.clone(), cancel_tx);
-
     let timeout = Duration::from_millis(
-        req.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_SECS * 1000).clamp(10_000, 900_000),
+        req.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_SECS * 1000).clamp(MIN_TIMEOUT_MS, 900_000),
     );
     let mut lines = BufReader::new(stdout).lines();
     let mut streamed_any = false;
@@ -305,8 +322,7 @@ async fn run(
         tokio::select! {
             _ = &mut cancel_rx => {
                 let _ = child.kill().await;
-                emit(app, request_id, None, true, Some("CANCELLED".into()));
-                clear_cancel(state, request_id);
+                sink(None, true, Some("CANCELLED".into()));
                 return Ok(());
             }
             _ = &mut deadline => {
@@ -318,7 +334,7 @@ async fn run(
                     let (delta, result, err) = parse_line(&line);
                     if let Some(d) = delta {
                         streamed_any = true;
-                        emit(app, request_id, Some(d), false, None);
+                        sink(Some(d), false, None);
                     }
                     if result.is_some() { final_text = result; }
                     if err.is_some() { cli_error = err; }
@@ -328,7 +344,6 @@ async fn run(
             }
         }
     };
-    clear_cancel(state, request_id);
     outcome?;
 
     let status = child.wait().await.map_err(|e| e.to_string())?;
@@ -347,10 +362,10 @@ async fn run(
     // Some CLI versions do not emit partial deltas: fall back to the final text
     if !streamed_any {
         if let Some(text) = final_text {
-            emit(app, request_id, Some(text), false, None);
+            sink(Some(text), false, None);
         }
     }
-    emit(app, request_id, None, true, None);
+    sink(None, true, None);
     Ok(())
 }
 
@@ -363,11 +378,127 @@ fn clear_cancel(state: &AppState, request_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     #[test]
     fn only_allow_listed_clis_resolve() {
         assert!(resolve_cli("powershell").is_err());
         assert!(resolve_cli("../../evil").is_err());
+    }
+
+    // ---- Real-CLI integration tests: skipped automatically when `claude` is not installed ----
+
+    #[derive(Default)]
+    struct Collected {
+        text: String,
+        done: bool,
+        error: Option<String>,
+    }
+
+    fn request(prompt: &str, model: &str, images: Vec<CliImage>) -> CliChatRequest {
+        CliChatRequest {
+            request_id: "test".into(),
+            cli: "claude".into(),
+            model: Some(model.into()),
+            system_prompt: String::new(),
+            prompt: prompt.into(),
+            images,
+            timeout_ms: None,
+        }
+    }
+
+    /// Runs one request against the real CLI. `cancel_after` cancels after the first text chunk.
+    async fn run_real(req: CliChatRequest, cancel_after_first_chunk: bool) -> Option<(Result<(), String>, Collected)> {
+        let path = resolve_cli("claude").ok()?;
+        let work = std::env::temp_dir().join(format!("sunsync-cli-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&work).unwrap();
+        let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
+        let cancel_tx = std::sync::Mutex::new(Some(cancel_tx));
+        let got = std::sync::Mutex::new(Collected::default());
+        let sink = |chunk: Option<String>, done: bool, error: Option<String>| {
+            let mut g = got.lock().unwrap();
+            if let Some(c) = chunk {
+                g.text.push_str(&c);
+                if cancel_after_first_chunk {
+                    if let Some(tx) = cancel_tx.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                }
+            }
+            if done {
+                g.done = true;
+                g.error = error;
+            }
+        };
+        let result = run(&req, &path, &work, cancel_rx, &sink).await;
+        let _ = std::fs::remove_dir_all(&work);
+        Some((result, got.into_inner().unwrap()))
+    }
+
+    #[tokio::test]
+    async fn real_cli_streams_a_text_answer() {
+        let Some((res, got)) = run_real(request("Reply with exactly the single word: pong", "haiku", vec![]), false).await else {
+            eprintln!("claude CLI not installed — skipped");
+            return;
+        };
+        assert!(res.is_ok(), "{res:?}");
+        assert!(got.done && got.error.is_none());
+        assert!(got.text.to_lowercase().contains("pong"), "got: {:?}", got.text);
+    }
+
+    #[tokio::test]
+    async fn real_cli_reads_an_attached_image() {
+        // 64x64 solid red PNG
+        let png = {
+            let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([255, 0, 0, 255]));
+            let mut buf = Cursor::new(Vec::new());
+            img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+            buf.into_inner()
+        };
+        let images = vec![CliImage { mime_type: "image/png".into(), data_base64: BASE64.encode(png) }];
+        let Some((res, got)) = run_real(request("What single color is the attached image? One word.", "haiku", images), false).await else {
+            return;
+        };
+        assert!(res.is_ok(), "{res:?}");
+        assert!(got.text.to_lowercase().contains("red"), "got: {:?}", got.text);
+    }
+
+    #[tokio::test]
+    async fn real_cli_cancel_stops_the_stream() {
+        let Some((res, got)) = run_real(request("Count from 1 to 400, one number per line, no other text.", "haiku", vec![]), true).await else {
+            return;
+        };
+        assert!(res.is_ok(), "{res:?}");
+        assert_eq!(got.error.as_deref(), Some("CANCELLED"));
+        assert!(!got.text.contains("400"), "stream was not cut short");
+    }
+
+    #[tokio::test]
+    async fn real_cli_reports_a_bad_model_as_an_error() {
+        let Some((res, got)) = run_real(request("hi", "definitely-not-a-model", vec![]), false).await else {
+            return;
+        };
+        assert!(res.is_err(), "expected an error, got text {:?}", got.text);
+    }
+
+    #[tokio::test]
+    async fn real_cli_times_out() {
+        let mut req = request("Write a 3000-word essay about the history of the printing press.", "opus", vec![]);
+        req.timeout_ms = Some(1); // clamped to the test minimum
+        let Some((res, _)) = run_real(req, false).await else {
+            return;
+        };
+        assert!(res.unwrap_err().starts_with("TIMEOUT"));
+    }
+
+    #[test]
+    fn rejects_model_names_with_shell_or_flag_characters() {
+        for bad in ["--dangerously-skip-permissions", "-p", "a b", "x;y", "m&n", ""] {
+            assert!(!valid_model_name(bad), "{bad}");
+        }
+        for good in ["opus", "sonnet", "haiku", "claude-opus-5-5", "opus[1m]"] {
+            assert!(valid_model_name(good), "{good}");
+        }
     }
 
     #[test]
