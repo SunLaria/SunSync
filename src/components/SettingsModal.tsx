@@ -1019,10 +1019,10 @@ export const SettingsModal: React.FC = () => {
                 onClick={() => setMethodVendor(null)}
               >
                 <div
-                  className="w-full max-w-[17rem] space-y-1.5 rounded-xl border border-black/10 bg-white p-3 text-slate-900 shadow-2xl dark:border-white/15 dark:bg-[#12151f] dark:text-slate-100"
+                  className="w-full max-w-[18rem] space-y-3 rounded-2xl border border-black/10 bg-white p-4 text-slate-900 shadow-2xl dark:border-white/15 dark:bg-[#12151f] dark:text-slate-100"
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between pb-1">
                     <div className="text-xs font-semibold">
                       {VENDORS[methodVendor].title} — {isHe ? 'איך להתחבר?' : 'Connect how?'}
                     </div>
@@ -1043,7 +1043,7 @@ export const SettingsModal: React.FC = () => {
                     return (
                       <div
                         key={o.pid}
-                        className={`rounded-lg border ${
+                        className={`overflow-hidden rounded-xl border ${
                           isCurrent
                             ? 'border-accent bg-indigo-500/15 ring-1 ring-accent/40'
                             : 'border-black/10 bg-slate-50 dark:border-white/10 dark:bg-[#1a1e2b]'
@@ -1052,7 +1052,7 @@ export const SettingsModal: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => pickMethod(o.pid)}
-                          className="block w-full px-2.5 py-1.5 text-start hover:opacity-90"
+                          className="block w-full space-y-1.5 px-3.5 py-3 text-start hover:opacity-90"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[11.5px] font-semibold">{text[0]}</span>
@@ -1067,14 +1067,14 @@ export const SettingsModal: React.FC = () => {
                           </div>
                         </button>
                         {ok && (
-                          <div className="flex items-center justify-end gap-1.5 border-t border-black/5 px-2 py-1 dark:border-white/5">
+                          <div className="flex items-center justify-end gap-1.5 border-t border-black/5 px-3 py-2 dark:border-white/5">
                             <button
                               type="button"
                               disabled={disconnecting === o.pid}
                               onClick={() =>
                                 confirming ? void disconnectMethod(o.pid) : setConfirmDisconnect(o.pid)
                               }
-                              className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition disabled:opacity-50 ${
+                              className={`rounded-md px-2.5 py-1 text-[10px] font-medium transition disabled:opacity-50 ${
                                 confirming
                                   ? 'bg-rose-600 text-white hover:bg-rose-500'
                                   : 'bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
