@@ -149,6 +149,12 @@ export class CliProvider implements AIProvider {
         message: `${label} CLI not found. Install it and sign in once from a terminal. / ה-CLI של ${label} לא נמצא.`,
       };
     }
+    if (status.loggedIn === false) {
+      return {
+        ok: false,
+        message: `${label} CLI is not signed in. Sign in once from a terminal. / לא מחובר ל-${label}.`,
+      };
+    }
     return { ok: true, message: `${label} CLI ready${status.version ? ` (${status.version})` : ''}` };
   }
 }

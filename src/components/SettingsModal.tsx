@@ -381,6 +381,40 @@ export const SettingsModal: React.FC = () => {
     }
   };
 
+  // Disconnect one connection method (delete key / Google sign-out / CLI sign-out)
+  const [confirmDisconnect, setConfirmDisconnect] = useState<ProviderId | null>(null);
+  const [disconnecting, setDisconnecting] = useState<ProviderId | null>(null);
+  const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  const disconnectMethod = async (pid: ProviderId) => {
+    const meta = PROVIDER_CATALOG[pid];
+    setDisconnecting(pid);
+    setDisconnectError(null);
+    try {
+      if (meta.cli) await tauriApi.cliLogout(meta.cli);
+      else if (meta.usesGoogleOAuth) await tauriApi.googleOAuthSignOut();
+      else if (meta.secretKey) await tauriApi.deleteSecret(meta.secretKey);
+      await refreshSecretStatus();
+      await refreshGoogleAuth();
+      await refreshConfiguredProviders();
+      if (settings.activeProvider === pid) {
+        const remaining = useAppStore.getState().configuredProviders.filter((p) => p !== pid);
+        if (remaining.length > 0) {
+          const nextPid = remaining[0];
+          const nextModel =
+            verifiedModels[nextPid]?.[0] ??
+            getEffectiveModels(nextPid, dynamicModels)[0]?.id ??
+            PROVIDER_CATALOG[nextPid].defaultModel;
+          await updateSettings({ activeProvider: nextPid, activeModel: nextModel });
+        }
+      }
+    } catch (e) {
+      setDisconnectError(String((e as { message?: string })?.message ?? e));
+    } finally {
+      setDisconnecting(null);
+      setConfirmDisconnect(null);
+    }
+  };
+
   const handleGoogleSignOut = async () => {
     await tauriApi.googleOAuthSignOut();
     await refreshGoogleAuth();
@@ -965,18 +999,17 @@ export const SettingsModal: React.FC = () => {
                 onClick={() => setMethodVendor(null)}
               >
                 <div
-                  className="w-full max-w-sm space-y-2.5 rounded-2xl border border-black/10 bg-white p-4 text-slate-900 shadow-2xl dark:border-white/15 dark:bg-[#12151f] dark:text-slate-100"
+                  className="w-full max-w-[17rem] space-y-1.5 rounded-xl border border-black/10 bg-white p-3 text-slate-900 shadow-2xl dark:border-white/15 dark:bg-[#12151f] dark:text-slate-100"
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="flex items-center justify-between">
-                    <div className="font-semibold">
-                      {VENDORS[methodVendor].title} —{' '}
-                      {isHe ? 'איך להתחבר?' : 'How do you want to connect?'}
+                    <div className="text-xs font-semibold">
+                      {VENDORS[methodVendor].title} — {isHe ? 'איך להתחבר?' : 'Connect how?'}
                     </div>
                     <button
                       type="button"
                       onClick={() => setMethodVendor(null)}
-                      className="rounded-lg px-2 py-0.5 text-slate-400 hover:text-slate-100"
+                      className="rounded-lg px-1.5 text-slate-400 hover:text-slate-100"
                       aria-label={isHe ? 'סגור' : 'Close'}
                     >
                       ✕
@@ -986,29 +1019,70 @@ export const SettingsModal: React.FC = () => {
                     const text = KIND_TEXT[o.kind][isHe ? 'he' : 'en'];
                     const isCurrent = selectedProvider === o.pid;
                     const ok = isProviderConfigured(o.pid);
+                    const confirming = confirmDisconnect === o.pid;
                     return (
-                      <button
+                      <div
                         key={o.pid}
-                        type="button"
-                        onClick={() => pickMethod(o.pid)}
-                        className={`w-full rounded-xl border px-3 py-2.5 text-start transition ${
+                        className={`rounded-lg border ${
                           isCurrent
                             ? 'border-accent bg-indigo-500/15 ring-1 ring-accent/40'
-                            : 'border-black/10 bg-slate-50 hover:border-accent/60 dark:border-white/10 dark:bg-[#1a1e2b]'
+                            : 'border-black/10 bg-slate-50 dark:border-white/10 dark:bg-[#1a1e2b]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold">{text[0]}</span>
-                          {ok && (
-                            <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-medium text-emerald-400">
-                              {isHe ? 'מחובר' : 'Connected'}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[10.5px] text-slate-500 dark:text-slate-400">{text[1]}</div>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => pickMethod(o.pid)}
+                          className="block w-full px-2.5 py-1.5 text-start hover:opacity-90"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11.5px] font-semibold">{text[0]}</span>
+                            {ok && (
+                              <span className="rounded-full bg-emerald-500/20 px-1.5 py-px text-[9px] font-medium text-emerald-400">
+                                {isHe ? 'מחובר' : 'Connected'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                            {text[1]}
+                          </div>
+                        </button>
+                        {ok && (
+                          <div className="flex items-center justify-end gap-1.5 border-t border-black/5 px-2 py-1 dark:border-white/5">
+                            {confirming && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDisconnect(null)}
+                                className="text-[10px] text-slate-400 hover:text-slate-200"
+                              >
+                                {isHe ? 'ביטול' : 'Cancel'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={disconnecting === o.pid}
+                              onClick={() =>
+                                confirming ? void disconnectMethod(o.pid) : setConfirmDisconnect(o.pid)
+                              }
+                              className="rounded-md bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-400 hover:bg-rose-500/25 disabled:opacity-50"
+                            >
+                              {disconnecting === o.pid
+                                ? '…'
+                                : confirming
+                                  ? isHe
+                                    ? 'בטוח? התנתק'
+                                    : 'Sure? Disconnect'
+                                  : isHe
+                                    ? 'התנתק'
+                                    : 'Disconnect'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
+                  {disconnectError && (
+                    <div className="text-[10px] text-rose-400">{disconnectError}</div>
+                  )}
                 </div>
               </div>,
               document.body

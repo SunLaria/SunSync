@@ -421,9 +421,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (hasDeepSeek) configured.push('deepseek');
     if ((dyn.ollama?.length ?? 0) > 0) configured.push('ollama');
     if ((dyn.lmstudio?.length ?? 0) > 0) configured.push('lmstudio');
-    if (claudeCli.found) configured.push('claude_cli');
-    if (codexCli.found) configured.push('codex_cli');
-    if (agyCli.found) configured.push('gemini_cli');
+    // installed AND not known to be signed out
+    const cliReady = (c: { found: boolean; loggedIn?: boolean | null }) => c.found && c.loggedIn !== false;
+    if (cliReady(claudeCli)) configured.push('claude_cli');
+    if (cliReady(codexCli)) configured.push('codex_cli');
+    if (cliReady(agyCli)) configured.push('gemini_cli');
 
     set({ configuredProviders: configured, googleAuth });
   },

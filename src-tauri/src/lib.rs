@@ -444,6 +444,7 @@ pub fn run() {
             commands::cycle_keyboard_language,
             commands::run_platform_selftest,
             commands::cli_detect,
+            commands::cli_logout,
             commands::cli_chat_stream,
             commands::cli_list_models,
             commands::start_windows_voice_typing,

@@ -11,7 +11,7 @@ async function discoverCliModels(providerId: ProviderId): Promise<ModelOption[]>
   const cli = PROVIDER_CATALOG[providerId].cli;
   if (!cli) return [];
   const status = await tauriApi.cliDetect(cli).catch(() => null);
-  if (!status?.found) return [];
+  if (!status?.found || status.loggedIn === false) return [];
   const rows = await tauriApi.cliListModels(cli).catch(() => []);
   return rows.map((m, i) => ({
     id: m.id,

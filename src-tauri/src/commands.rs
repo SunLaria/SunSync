@@ -867,6 +867,11 @@ pub async fn cli_detect(cli: String) -> Result<crate::cli_proxy::CliStatus, Stri
 }
 
 #[tauri::command]
+pub async fn cli_logout(cli: String) -> Result<(), String> {
+    crate::cli_proxy::logout(cli).await
+}
+
+#[tauri::command]
 pub async fn cli_list_models(cli: String) -> Result<Vec<crate::cli_proxy::CliModel>, String> {
     crate::cli_proxy::list_models(cli).await
 }

@@ -172,10 +172,11 @@ export const tauriApi = {
     cli: string
   ): Promise<Array<{ id: string; label: string; supportsVision: boolean }>> =>
     isTauriRuntime() ? invoke('cli_list_models', { cli }) : Promise.resolve([]),
-  cliDetect: (cli: string): Promise<{ found: boolean; path: string | null; version: string | null }> =>
+  cliLogout: (cli: string): Promise<void> => invoke('cli_logout', { cli }),
+  cliDetect: (cli: string): Promise<{ found: boolean; path: string | null; version: string | null; loggedIn: boolean | null }> =>
     isTauriRuntime()
       ? invoke('cli_detect', { cli })
-      : Promise.resolve({ found: false, path: null, version: null }),
+      : Promise.resolve({ found: false, path: null, version: null, loggedIn: null }),
   cliChatStream: (req: {
     requestId: string;
     cli: string;

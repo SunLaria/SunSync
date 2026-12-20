@@ -39,6 +39,8 @@ pub struct CliStatus {
     pub found: bool,
     pub path: Option<String>,
     pub version: Option<String>,
+    /// Some(false) = installed but signed out; None = unknown
+    pub logged_in: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -205,7 +207,7 @@ async fn run_for_output(path: &Path, args: &[&str]) -> Result<String, String> {
 
 pub async fn detect(cli: String) -> Result<CliStatus, String> {
     let Ok(path) = resolve_cli(&cli) else {
-        return Ok(CliStatus { found: false, path: None, version: None });
+        return Ok(CliStatus { found: false, path: None, version: None, logged_in: None });
     };
     let out = tokio::time::timeout(
         Duration::from_secs(10),
@@ -218,11 +220,70 @@ pub async fn detect(cli: String) -> Result<CliStatus, String> {
         }
         _ => None,
     };
+    let logged_in = login_state(&cli, &path).await;
     Ok(CliStatus {
         found: true,
         path: Some(path.to_string_lossy().to_string()),
         version,
+        logged_in,
     })
+}
+
+/// Whether the CLI currently holds a signed-in account (never reads tokens, only asks the CLI).
+async fn login_state(cli: &str, path: &Path) -> Option<bool> {
+    let args: &[&str] = match cli {
+        "claude" => &["auth", "status"],
+        "codex" => &["login", "status"],
+        // agy has no status command; its login lives in the shared Google credentials file
+        "agy" => {
+            let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+            return Some(Path::new(&home).join(".gemini").join("oauth_creds.json").exists());
+        }
+        _ => return None,
+    };
+    let out = tokio::time::timeout(
+        Duration::from_secs(10),
+        base_command(path).args(args).stdin(Stdio::null()).output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+    .to_lowercase();
+    match cli {
+        "claude" => {
+            if text.contains("\"loggedin\": true") || text.contains("\"loggedin\":true") { Some(true) }
+            else if text.contains("\"loggedin\"") { Some(false) }
+            else { None }
+        }
+        _ => Some(out.status.success() && text.contains("logged in")),
+    }
+}
+
+/// Signs the user out of the CLI's own account (the CLI clears its own credentials).
+pub async fn logout(cli: String) -> Result<(), String> {
+    let path = resolve_cli(&cli)?;
+    let args: &[&str] = match cli.as_str() {
+        "claude" => &["auth", "logout"],
+        "codex" | "agy" => &["logout"],
+        _ => return Err("Unsupported CLI".into()),
+    };
+    let out = tokio::time::timeout(
+        Duration::from_secs(30),
+        base_command(&path).args(args).stdin(Stdio::null()).output(),
+    )
+    .await
+    .map_err(|_| "Sign-out timed out".to_string())?
+    .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
 }
 
 fn ext_for_mime(mime: &str) -> &'static str {
@@ -869,6 +930,17 @@ mod tests {
         let ran = probe.exists();
         let _ = std::fs::remove_file(&probe);
         assert!(!ran, "agy executed a shell command and created {}", probe.display());
+    }
+
+    #[tokio::test]
+    async fn real_detect_reports_login_state_without_changing_it() {
+        for cli in ["claude", "codex", "agy"] {
+            if resolve_cli(cli).is_err() { continue; }
+            let st = detect(cli.to_string()).await.unwrap();
+            assert!(st.found);
+            assert!(st.logged_in.is_some(), "{cli}: login state unknown");
+            eprintln!("{cli}: logged_in={:?}", st.logged_in);
+        }
     }
 
     #[test]
