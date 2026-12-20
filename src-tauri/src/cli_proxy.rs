@@ -246,14 +246,9 @@ async fn login_state(cli: &str, path: &Path) -> Option<bool> {
     let args: &[&str] = match cli {
         "claude" => &["auth", "status"],
         "codex" => &["login", "status"],
-        // agy has no status command; its login lives in the shared Google credentials file
-        "agy" => {
-            let home = isolated_home()
-                .map(std::ffi::OsString::from)
-                .or_else(|| std::env::var_os("USERPROFILE"))
-                .or_else(|| std::env::var_os("HOME"))?;
-            return Some(Path::new(&home).join(".gemini").join("oauth_creds.json").exists());
-        }
+        // agy has no status command; listing models needs a signed-in account (the credentials
+        // file is not removed on logout, so its presence says nothing)
+        "agy" => &["models"],
         _ => return None,
     };
     let out = tokio::time::timeout(
@@ -270,6 +265,11 @@ async fn login_state(cli: &str, path: &Path) -> Option<bool> {
     )
     .to_lowercase();
     match cli {
+        "agy" => {
+            if out.status.success() { Some(true) }
+            else if text.contains("sign in") { Some(false) }
+            else { None }
+        }
         "claude" => {
             if text.contains("\"loggedin\": true") || text.contains("\"loggedin\":true") { Some(true) }
             else if text.contains("\"loggedin\"") { Some(false) }
