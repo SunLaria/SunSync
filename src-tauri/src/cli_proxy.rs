@@ -61,6 +61,9 @@ pub struct CliChatRequest {
     #[serde(default)]
     pub images: Vec<CliImage>,
     pub timeout_ms: Option<u64>,
+    /// low | medium | high | xhigh (None = the CLI's own default)
+    #[serde(default)]
+    pub effort: Option<String>,
 }
 
 fn candidate_dirs() -> Vec<PathBuf> {
@@ -572,6 +575,10 @@ fn build_command(req: &CliChatRequest, path: &Path, work: &Path) -> Result<(Comm
             return Err("Invalid model name".into());
         }
     }
+    let effort = req
+        .effort
+        .as_deref()
+        .filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh"));
     let images = write_images(req, work)?;
     let mut cmd = base_command(path);
     cmd.current_dir(work);
@@ -584,6 +591,9 @@ fn build_command(req: &CliChatRequest, path: &Path, work: &Path) -> Result<(Comm
                 .args(["--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
             if let Some(m) = model {
                 cmd.args(["--model", m]);
+            }
+            if let Some(e) = effort {
+                cmd.args(["--effort", e]);
             }
             if !req.system_prompt.trim().is_empty() {
                 let file = work.join("system.txt");
@@ -609,6 +619,9 @@ fn build_command(req: &CliChatRequest, path: &Path, work: &Path) -> Result<(Comm
                 .args(["--disable", "plugins", "--disable", "apps", "--disable", "hooks"]);
             if let Some(m) = model {
                 cmd.args(["-m", m]);
+            }
+            if let Some(e) = effort {
+                cmd.arg("-c").arg(format!("model_reasoning_effort=\"{e}\""));
             }
             for f in &images {
                 cmd.arg("-i").arg(f);
@@ -852,6 +865,7 @@ mod tests {
             prompt: prompt.into(),
             images,
             timeout_ms: None,
+            effort: None,
         }
     }
 

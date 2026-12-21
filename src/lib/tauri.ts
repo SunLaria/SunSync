@@ -228,6 +228,7 @@ export const tauriApi = {
     prompt: string;
     images: Array<{ mimeType: string; dataBase64: string }>;
     timeoutMs?: number;
+    effort?: string;
   }) => invoke<void>('cli_chat_stream', { req }),
   aiProxyCancel: (requestId: string) => invoke<void>('ai_proxy_cancel', { requestId }),
 

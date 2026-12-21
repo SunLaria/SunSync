@@ -39,6 +39,7 @@ async function runCli(
     prompt: string;
     images: AttachmentRecord[];
     timeoutMs?: number;
+    effort?: string;
     signal?: AbortSignal;
   },
   onText: (delta: string) => void
@@ -89,10 +90,16 @@ async function runCli(
           prompt: params.prompt,
           images: params.images.map((a) => ({ mimeType: a.mimeType, dataBase64: a.dataBase64 })),
           timeoutMs: params.timeoutMs,
+          effort: params.effort,
         });
       })
       .catch((err) => finish(() => reject(err instanceof Error ? err : new HttpStatusError(0, String(err)))));
   });
+}
+
+/** Thinking-button level for Claude/Codex; 'auto' leaves the CLI's own default. */
+function cliEffort(level?: string): string | undefined {
+  return level && level !== 'auto' ? level : undefined;
 }
 
 export type CliName = 'claude' | 'codex' | 'agy';
@@ -116,6 +123,7 @@ export class CliProvider implements AIProvider {
         prompt,
         images,
         timeoutMs: req.timeoutMs,
+        effort: this.cli === 'agy' ? undefined : cliEffort(req.thinkingLevel),
         signal: req.signal,
       },
       (delta) => {

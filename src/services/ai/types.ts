@@ -301,6 +301,8 @@ export function modelSupportsThinking(providerId: ProviderId, modelId: string): 
     if (m.includes('gemini-1.') || m.includes('gemini-2.0')) return false;
     return /gemini-(2\.5|3|4|5)/.test(m);
   }
+  if (providerId === 'claude_cli') return m === 'opus' || m === 'sonnet' || /opus|sonnet/.test(m);
+  if (providerId === 'codex_cli') return true;
   if (providerId === 'gemini_cli') {
     // the Antigravity CLI bakes the effort into the model id (…-low / …-medium / …-high)
     return /-(minimal|low|medium|high|xhigh)$/.test(m);
