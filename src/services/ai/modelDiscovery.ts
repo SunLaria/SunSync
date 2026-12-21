@@ -465,8 +465,41 @@ export function getEffectiveModels(
   dynamicModels?: DynamicModelMap
 ): ModelOption[] {
   const live = dynamicModels?.[providerId];
-  if (live && live.length > 0) {
-    return live;
+  const raw = live && live.length > 0 ? live : PROVIDER_CATALOG[providerId].models;
+  return tidyModels(providerId, raw);
+}
+
+const EFFORT_SUFFIX = /-(minimal|low|medium|high|xhigh)$/;
+const EFFORT_LABEL = /\s*\((minimal|low|medium|high|xhigh)\)\s*$/i;
+
+/** Every Gemini-CLI id seen so far, so the thinking button only picks variants that exist. */
+const knownEffortIds = new Set<string>();
+
+/**
+ * Cleans the picker: drops "(latest)" and folds effort variants (Hydrogen Medium / Low …) into one
+ * entry per model, because the thinking-level button already chooses the effort.
+ */
+function tidyModels(providerId: ProviderId, models: ModelOption[]): ModelOption[] {
+  const noLatest = models.map((m) => ({ ...m, label: m.label.replace(/\s*\(latest\)/i, '') }));
+  if (providerId !== 'gemini_cli') return noLatest;
+  const groups = new Map<string, ModelOption[]>();
+  for (const m of noLatest) {
+    knownEffortIds.add(m.id);
+    const base = m.id.replace(EFFORT_SUFFIX, '');
+    groups.set(base, [...(groups.get(base) ?? []), m]);
   }
-  return PROVIDER_CATALOG[providerId].models;
+  const out: ModelOption[] = [];
+  for (const [, list] of groups) {
+    const pick = list.find((m) => /-medium$/.test(m.id)) ?? list[0];
+    out.push({ ...pick, label: pick.label.replace(EFFORT_LABEL, '') });
+  }
+  return out;
+}
+
+/** Applies the thinking-level button to a Gemini-CLI model id when that effort variant exists. */
+export function applyEffortToModelId(modelId: string, level?: string): string {
+  if (!level || level === 'auto' || !EFFORT_SUFFIX.test(modelId)) return modelId;
+  const want = level === 'xhigh' ? 'high' : level;
+  const swapped = modelId.replace(EFFORT_SUFFIX, `-${want}`);
+  return knownEffortIds.has(swapped) ? swapped : modelId;
 }

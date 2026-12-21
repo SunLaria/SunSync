@@ -8,6 +8,7 @@ import {
   type TestConnectionResult,
 } from './types';
 import { HttpStatusError } from './transport';
+import { applyEffortToModelId } from './modelDiscovery';
 import type { AttachmentRecord, ProviderId } from '@shared/types';
 
 /** Flattens the chat into one transcript prompt (the CLI takes a single prompt, not a message list). */
@@ -110,7 +111,7 @@ export class CliProvider implements AIProvider {
     await runCli(
       {
         cli: this.cli,
-        model: req.model,
+        model: this.cli === 'agy' ? applyEffortToModelId(req.model, req.thinkingLevel) : req.model,
         systemPrompt: req.systemPrompt,
         prompt,
         images,
