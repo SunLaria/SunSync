@@ -199,13 +199,14 @@ fn base_command(path: &Path) -> Command {
     if is_claude {
         cmd.env("DISABLE_AUTOUPDATER", "1");
     }
-    // agy's own background updater opens a visible terminal window (at most every 15 minutes)
+    // agy's own background updater opens a visible terminal window (at most every 15 minutes).
+    // It only honours the exact value "true"; "1" is silently ignored.
     let is_agy = path
         .file_stem()
         .map(|n| n.eq_ignore_ascii_case("agy"))
         .unwrap_or(false);
     if is_agy {
-        cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+        cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
     }
     if let Some(h) = isolated_home() {
         cmd.env("USERPROFILE", &h)
@@ -768,6 +769,19 @@ fn clear_cancel(state: &AppState, request_id: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agy_updater_is_turned_off_with_the_only_value_it_accepts() {
+        let value = |exe: &str| {
+            base_command(Path::new(exe))
+                .as_std()
+                .get_envs()
+                .find(|(k, _)| *k == "AGY_CLI_DISABLE_AUTO_UPDATE")
+                .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        };
+        assert_eq!(value("agy.exe").as_deref(), Some("true"));
+        assert_eq!(value("codex.exe"), None);
+    }
+
     #[cfg(windows)]
     fn shim_dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sunsync-shim-{name}-{}", std::process::id()));
