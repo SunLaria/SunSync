@@ -51,6 +51,7 @@ type CliDetectResult = {
   loggedIn: boolean | null;
 };
 const CLI_DETECT_TTL_MS = 15_000;
+const AGY_STATUS_KEY = 'sunsync.agy.status';
 const cliDetectCache = new Map<string, { at: number; promise: Promise<CliDetectResult> }>();
 
 export const tauriApi = {
@@ -195,9 +196,26 @@ export const tauriApi = {
     if (!isTauriRuntime()) {
       return Promise.resolve({ found: false, path: null, version: null, loggedIn: null });
     }
+    // agy (Gemini CLI) starts its own background updater in a new console, which makes Windows
+    // Terminal flash a window. So background callers never launch it: they get the last result an
+    // explicit check ("test connection") stored. Only fresh=true actually runs it.
+    if (cli === 'agy' && !fresh) {
+      try {
+        const saved = localStorage.getItem(AGY_STATUS_KEY);
+        if (saved) return Promise.resolve(JSON.parse(saved) as CliDetectResult);
+      } catch {
+        /* no saved status */
+      }
+      return Promise.resolve({ found: false, path: null, version: null, loggedIn: null });
+    }
     const hit = cliDetectCache.get(cli);
     if (!fresh && hit && Date.now() - hit.at < CLI_DETECT_TTL_MS) return hit.promise;
     const promise = invoke<CliDetectResult>('cli_detect', { cli });
+    if (cli === 'agy') {
+      promise
+        .then((r) => localStorage.setItem(AGY_STATUS_KEY, JSON.stringify(r)))
+        .catch(() => {});
+    }
     cliDetectCache.set(cli, { at: Date.now(), promise });
     promise.catch(() => cliDetectCache.delete(cli));
     return promise;

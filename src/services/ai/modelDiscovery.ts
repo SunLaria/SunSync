@@ -10,7 +10,8 @@ import { PROVIDER_CATALOG, type ModelOption } from './types';
 async function discoverCliModels(providerId: ProviderId): Promise<ModelOption[]> {
   const cli = PROVIDER_CATALOG[providerId].cli;
   if (!cli) return [];
-  const status = await tauriApi.cliDetect(cli).catch(() => null);
+  // agy is only ever launched by an explicit request (see tauriApi.cliDetect)
+  const status = await tauriApi.cliDetect(cli, cli === 'agy').catch(() => null);
   if (!status?.found || status.loggedIn === false) return [];
   const rows = await tauriApi.cliListModels(cli).catch(() => []);
   return rows.map((m, i) => ({
@@ -432,7 +433,8 @@ export async function discoverAllConfiguredModels(
     'lmstudio',
     'claude_cli',
     'codex_cli',
-    'gemini_cli',
+    // 'gemini_cli' is left out on purpose: background refreshes must not launch agy
+    // (its updater flashes a terminal window). It refreshes on "test connection".
   ];
 
   const settled = await Promise.allSettled(
