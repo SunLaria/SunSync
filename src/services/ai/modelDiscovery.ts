@@ -499,7 +499,11 @@ function tidyModels(providerId: ProviderId, models: ModelOption[]): ModelOption[
 /** Applies the thinking-level button to a Gemini-CLI model id when that effort variant exists. */
 export function applyEffortToModelId(modelId: string, level?: string): string {
   if (!level || level === 'auto' || !EFFORT_SUFFIX.test(modelId)) return modelId;
-  const want = level === 'xhigh' ? 'high' : level;
-  const swapped = modelId.replace(EFFORT_SUFFIX, `-${want}`);
-  return knownEffortIds.has(swapped) ? swapped : modelId;
+  // very high falls back to high when the CLI has no dedicated variant
+  const wanted = level === 'xhigh' ? ['xhigh', 'high'] : [level];
+  for (const w of wanted) {
+    const swapped = modelId.replace(EFFORT_SUFFIX, `-${w}`);
+    if (knownEffortIds.has(swapped)) return swapped;
+  }
+  return modelId;
 }

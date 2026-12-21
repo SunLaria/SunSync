@@ -301,6 +301,10 @@ export function modelSupportsThinking(providerId: ProviderId, modelId: string): 
     if (m.includes('gemini-1.') || m.includes('gemini-2.0')) return false;
     return /gemini-(2\.5|3|4|5)/.test(m);
   }
+  if (providerId === 'gemini_cli') {
+    // the Antigravity CLI bakes the effort into the model id (…-low / …-medium / …-high)
+    return /-(minimal|low|medium|high|xhigh)$/.test(m);
+  }
   if (providerId === 'openai') {
     return /^(o1|o3|o4|gpt-5)\b/.test(m);
   }
