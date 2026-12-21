@@ -35,8 +35,8 @@ describe('attachWindowDrag', () => {
       pointerType: 'touch',
       pointerId: 7,
       button: 0,
-      screenX: 100,
-      screenY: 50,
+      clientX: 100,
+      clientY: 50,
       target: new FakeElement('bar'),
       preventDefault: vi.fn(),
       ...over,
@@ -57,15 +57,16 @@ describe('attachWindowDrag', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('follows the finger in physical pixels and stops when it lifts', async () => {
+  it('follows every finger move right away and stops when it lifts', async () => {
     expect(fire('pointerdown').preventDefault).toHaveBeenCalled();
-    fire('pointermove', { screenX: 110, screenY: 55 });
+    fire('pointermove', { clientX: 110, clientY: 55 });
     await settle();
-    fire('pointermove', { screenX: 90, screenY: 80 });
+    // The window now sits at 1020,410, so the page sees the finger relative to that spot
+    fire('pointermove', { clientX: 80, clientY: 75 });
     await settle();
     expect(moves).toEqual([[1020, 410], [980, 460]]);
     fire('pointerup');
-    fire('pointermove', { screenX: 300 });
+    fire('pointermove', { clientX: 300 });
     await settle();
     expect(moves).toHaveLength(2);
   });
@@ -78,8 +79,9 @@ describe('attachWindowDrag', () => {
     const sent: number[] = [];
     attachWindowDrag({ position: async () => [0, 0], moveTo: (x) => (sent.push(x), new Promise(() => {})) }, false);
     fire('pointerdown');
+    // The finger keeps 10 page px ahead of where it holds the window, which keeps moving along
     for (let i = 1; i <= 3; i++) {
-      fire('pointermove', { screenX: 100 + i * 10 });
+      fire('pointermove', { clientX: 110 });
       await settle();
     }
     expect(sent).toEqual([20, 40, 60]);
@@ -105,7 +107,7 @@ describe('attachWindowDrag', () => {
   it('never moves the window with the pen, and keeps Tauri from dragging or maximizing it', async () => {
     for (let i = 0; i < 2; i++) {
       expect(fire('pointerdown', { pointerType: 'pen' }).preventDefault).toHaveBeenCalled();
-      fire('pointermove', { pointerType: 'pen', screenX: 200 });
+      fire('pointermove', { pointerType: 'pen', clientX: 200 });
       fire('pointerup', { pointerType: 'pen' });
     }
     await settle();
@@ -115,7 +117,7 @@ describe('attachWindowDrag', () => {
   it('moves with the mouse too where that is enabled', async () => {
     attach(true);
     expect(fire('pointerdown', { pointerType: 'mouse' }).preventDefault).toHaveBeenCalled();
-    fire('pointermove', { pointerType: 'mouse', screenX: 110 });
+    fire('pointermove', { pointerType: 'mouse', clientX: 110 });
     await settle();
     expect(moves).toEqual([[1020, 400]]);
   });
@@ -124,10 +126,10 @@ describe('attachWindowDrag', () => {
     const target = new FakeElement('button');
     expect(fire('pointerdown', { target }).preventDefault).not.toHaveBeenCalled();
     await settle();
-    fire('pointermove', { screenX: 103 });
+    fire('pointermove', { clientX: 103 });
     await settle();
     expect(moves).toEqual([]);
-    fire('pointermove', { screenX: 120 });
+    fire('pointermove', { clientX: 120 });
     await settle();
     expect(moves).toEqual([[1040, 400]]);
   });
@@ -136,8 +138,8 @@ describe('attachWindowDrag', () => {
     fire('pointerdown');
     await settle();
     win.devicePixelRatio = 1;
-    fire('pointermove', { screenX: 900, screenY: 900 });
-    fire('pointermove', { screenX: 905, screenY: 900 });
+    // Same physical grab spot (200,100 page px at the new scale), 5 px further
+    fire('pointermove', { clientX: 205, clientY: 100 });
     await settle();
     expect(moves).toEqual([[1005, 400]]);
   });
