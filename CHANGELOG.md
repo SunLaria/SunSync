@@ -9,7 +9,7 @@ All notable changes to **SunSync** are documented in this file.
 - **Math from every AI provider:** `\( \)`, `\[ \]`, bare `\begin{align}` blocks and `latex` code blocks now render as formulas, and chemistry (`\ce`), physics (`\dv`, `\pdv`, `\norm`…) and unit (`\SI`) commands are supported in the chat, the phone companion and PDF export.
 - **Thinking level for subscriptions:** the thinking button now works with the Claude, Codex and Gemini CLIs.
 - **Phone companion:** a switch in the history drawer decides whether answers also open the chat on the PC, the send button turns into a red stop button while an answer is being prepared, and images and diagrams can be saved to the phone.
-- The chat and pinned windows can be moved with a pen, not only resized.
+- The chat and pinned windows can be moved with a finger, and text selected with the pen gets a Copy button (formulas are copied as LaTeX).
 
 ### Fixed
 - An answer could turn into one long red block when the model wrote `$$` right next to a multi-line formula. Existing messages are displayed correctly too.
@@ -17,6 +17,7 @@ All notable changes to **SunSync** are documented in this file.
 - The Gemini CLI's background updater could flash a terminal window. SunSync now turns that updater off for its own calls.
 - A double tap on the title bar could leave the chat maximized and zoomed with no way back. The floating windows can no longer be maximized.
 - After hiding the chat, its area could stay blocked for the pen and the mouse until the chat was shown and hidden again.
+- Scrolling the chat with the pen could lag.
 - Holding the pen on text marked a single word and could not be extended. The same press now goes on into a drag that selects any amount of text and formulas.
 
 ### Changed

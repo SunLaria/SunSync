@@ -50,6 +50,39 @@ export function wordAt(caret: TextCaret | null): TextRange | null {
   return { node: caret.node, start, end };
 }
 
+/**
+ * The selected text, with every formula written as its LaTeX source (`$…$`, `$$…$$`) instead of
+ * the letters KaTeX draws it with. A formula touched by the selection is copied whole.
+ */
+export function selectedText(selection: Selection | null): string {
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return '';
+  const range = selection.getRangeAt(0).cloneRange();
+  const formulaAt = (node: Node) => {
+    const el = node instanceof Element ? node : node.parentElement;
+    const katex = el?.closest('.katex');
+    return katex ? (katex.closest('.katex-display') ?? katex) : null;
+  };
+  const startFormula = formulaAt(range.startContainer);
+  if (startFormula) range.setStartBefore(startFormula);
+  const endFormula = formulaAt(range.endContainer);
+  if (endFormula) range.setEndAfter(endFormula);
+
+  const box = document.createElement('div');
+  box.appendChild(range.cloneContents());
+  box.querySelectorAll('.katex').forEach((katex) => {
+    const tex = katex.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim();
+    const display = Boolean(katex.closest('.katex-display'));
+    const text = tex ? (display ? `\n$$${tex}$$\n` : `$${tex}$`) : (katex.textContent ?? '');
+    (katex.closest('.katex-display') ?? katex).replaceWith(document.createTextNode(text));
+  });
+  // innerText keeps the line breaks between paragraphs, but only for laid-out elements
+  box.style.cssText = 'position:fixed;left:-99999px;top:0;white-space:normal;';
+  document.body.appendChild(box);
+  const text = box.innerText;
+  box.remove();
+  return text.replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /** Selects from the anchor to the caret, always keeping the whole anchor word inside. */
 export function extendSelection(anchor: TextRange, caret: TextCaret) {
   // An answer that is still being written can replace its text nodes under the pen

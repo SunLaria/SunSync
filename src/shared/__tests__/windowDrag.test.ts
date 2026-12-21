@@ -31,7 +31,7 @@ describe('attachWindowDrag', () => {
 
   const fire = (type: string, over: Record<string, unknown> = {}) => {
     const e = {
-      pointerType: 'pen',
+      pointerType: 'touch',
       pointerId: 7,
       button: 0,
       screenX: 100,
@@ -56,7 +56,7 @@ describe('attachWindowDrag', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('follows the pen in physical pixels and stops when it lifts', async () => {
+  it('follows the finger in physical pixels and stops when it lifts', async () => {
     expect(fire('pointerdown').preventDefault).toHaveBeenCalled();
     fire('pointermove', { screenX: 110, screenY: 55 });
     await settle();
@@ -84,6 +84,16 @@ describe('attachWindowDrag', () => {
       const target = new FakeElement(kind);
       expect(fire('pointerdown', { target }).preventDefault).not.toHaveBeenCalled();
     }
+  });
+
+  it('never moves the window with the pen, and keeps Tauri from dragging or maximizing it', async () => {
+    for (let i = 0; i < 2; i++) {
+      expect(fire('pointerdown', { pointerType: 'pen' }).preventDefault).toHaveBeenCalled();
+      fire('pointermove', { pointerType: 'pen', screenX: 200 });
+      fire('pointerup', { pointerType: 'pen' });
+    }
+    await settle();
+    expect(moves).toEqual([]);
   });
 
   it('moves with the mouse too where that is enabled', async () => {

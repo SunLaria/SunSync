@@ -90,7 +90,7 @@ input[type='number'] {
   -moz-appearance: textfield;
 }
 
-/* The pen drags the window by its title bars; the browser must not take the gesture over */
+/* A finger drags the window by its title bars; the browser must not take the gesture over */
 [data-tauri-drag-region] {
   touch-action: none;
 }

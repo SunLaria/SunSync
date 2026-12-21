@@ -35,8 +35,9 @@ function capture(drag: Drag) {
 }
 
 /**
- * Moves the window directly with the pen's (and optionally the mouse's) own events. The native
- * title-bar drag is unreliable here: with a pen the window stayed put or ended up maximized.
+ * Moves the window directly with a finger's (and optionally the mouse's) own events. The native
+ * title-bar drag is unreliable for touch and pens. A pen does not move the window: on a pen it
+ * lagged behind, so it only gets its taps.
  * Title bars are marked `data-tauri-drag-region`; `data-no-window-drag` opts a part out.
  */
 export function attachWindowDrag(mover: WindowMover, includeMouse: boolean): () => void {
@@ -60,13 +61,18 @@ export function attachWindowDrag(mover: WindowMover, includeMouse: boolean): () 
   };
 
   const onDown = (e: PointerEvent) => {
-    const byMouse = e.pointerType === 'mouse';
-    if (e.pointerType !== 'pen' && !(byMouse && includeMouse)) return;
     if (e.button !== 0 || !(e.target instanceof Element)) return;
     const region = e.target.closest('[data-tauri-drag-region], [data-no-window-drag]');
     if (!region?.hasAttribute('data-tauri-drag-region')) return;
     if (e.target.closest('input, textarea, select')) return;
     const onButton = Boolean(e.target.closest('button, a'));
+    const byMouse = e.pointerType === 'mouse';
+    if (e.pointerType === 'pen') {
+      // No native drag (or maximize on a double tap) from the pen's emulated mouse either
+      if (!onButton) e.preventDefault();
+      return;
+    }
+    if (e.pointerType !== 'touch' && !(byMouse && includeMouse)) return;
     // Also cancels the emulated mouse events, so Tauri does not start its own drag or maximize
     if (!onButton) e.preventDefault();
 
@@ -133,7 +139,7 @@ export function attachWindowDrag(mover: WindowMover, includeMouse: boolean): () 
   };
 }
 
-/** Moves this window by its title bars, with the pen everywhere and with the mouse on Windows. */
+/** Moves this window by its title bars with a finger, and with the mouse on Windows. */
 export function useWindowDrag() {
   useEffect(() => {
     if (!isTauriRuntime()) return;

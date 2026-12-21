@@ -25,6 +25,7 @@ import { STRINGS } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
 import { copyImageDataUrlToClipboard, saveImageDataUrl } from '@shared/imageActions';
 import { usePenScroll } from '@shared/usePenScroll';
+import { PenCopyBubble } from './PenCopyBubble';
 import type { ThinkingLevel } from '@shared/types';
 import { tauriApi } from '@/lib/tauri';
 import { getEffectiveModels } from '@/services/ai/modelDiscovery';
@@ -171,7 +172,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers } =
+  const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers, copyBubble, hideCopyBubble } =
     usePenScroll(scrollRef);
 
   const adjustFontSize = (nextSize: number) => {
@@ -786,6 +787,7 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
       )}
 
       {/* Pen Text-Select Mode Indicator Pill (activated by long-pressing with stylus) */}
+      <PenCopyBubble position={copyBubble} isHe={isHe} onDone={hideCopyBubble} />
       {penSelectMode && (
         // Floats over the chat: taking up space would shift the text away from under the pen
         <div className="relative z-20 h-0 shrink-0">

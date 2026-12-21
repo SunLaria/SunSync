@@ -56,7 +56,7 @@
 - **➗ מתמטיקה מכל ספק AI:** כל צורות הכתיבה הנפוצות של LaTeX מוצגות כנוסחאות, כולל כימיה, פיזיקה ויחידות, בצ׳אט, בנייד וב-PDF.
 - **🧠 רמת חשיבה גם במנוי:** הכפתור עובד עכשיו גם עם Claude, Codex ו-Gemini דרך ה-CLI.
 - **📱 Companion משופר:** מתג "פתח צ׳אט גם במחשב", כפתור עצירה אדום בזמן תשובה, ושמירת תמונות ותרשימים למכשיר.
-- **🖊️ הזזת הצ׳אט עם העט**, ולא רק שינוי גודל.
+- **🖊️ סימון טקסט בעט** עם כפתור העתקה (נוסחאות מועתקות כ-LaTeX), והזזת הצ׳אט באצבע.
 
 ### 🆕 חדש בגרסה 1.1.2
 
@@ -193,7 +193,7 @@ When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a de
 - **➗ Math from every AI provider** — all common LaTeX notations render as formulas, including chemistry, physics and units, in the chat, on the phone and in PDFs.
 - **🧠 Thinking level for subscriptions** — the thinking button now works with the Claude, Codex and Gemini CLIs.
 - **📱 Better companion** — an "Also open the chat on the PC" switch, a red stop button while answering, and saving images and diagrams to the phone.
-- **🖊️ Move the chat with a pen**, not only resize it.
+- **🖊️ Select text with the pen** and copy it (formulas as LaTeX); move the chat with a finger.
 
 ### 🆕 New in 1.1.2
 - **🔑 Connect with your own subscription (CLI)** — use your Claude, ChatGPT (Codex) or Gemini plan through the official CLI you already signed in to. No tokens: SunSync never sees passwords, runs the CLI without tools or file access, and never silently switches models. Make sure your usage fits your plan's terms.

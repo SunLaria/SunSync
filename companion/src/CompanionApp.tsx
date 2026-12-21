@@ -30,6 +30,7 @@ import type {
 import { applyDocumentLanguage } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
 import { usePenScroll } from '@shared/usePenScroll';
+import { PenCopyBubble } from '@/components/PenCopyBubble';
 import { saveImageDataUrl } from '@shared/imageActions';
 import { useAppStore } from '@/store/useAppStore';
 import { ImageLightbox } from '@/components/ImageLightbox';
@@ -144,7 +145,7 @@ export const CompanionApp: React.FC = () => {
   const pendingRoutingAlignRef = useRef(false);
   const userTouchedScrollRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers } =
+  const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers, copyBubble, hideCopyBubble } =
     usePenScroll(scrollRef);
 
   activeIdRef.current = activeId;
@@ -1049,6 +1050,7 @@ export const CompanionApp: React.FC = () => {
           </div>
         </header>
 
+        <PenCopyBubble position={copyBubble} isHe={isHe} onDone={hideCopyBubble} />
         {penSelectMode && (
           // Floats over the chat: taking up space would shift the text away from under the pen
           <div className="relative z-20 h-0 shrink-0">

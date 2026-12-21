@@ -2,6 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { caretFromPoint, extendSelection, wordAt, type TextRange } from './penSelection';
 
+/** Where the copy bubble goes, in viewport pixels. */
+export interface CopyBubblePosition {
+  left: number;
+  top: number;
+}
+
 interface PenGestureState {
   pointerId: number;
   startX: number;
@@ -25,6 +31,17 @@ function capture(el: Element, pointerId: number) {
   }
 }
 
+/** Just above the selection (below it when there is no room), or null when nothing is selected. */
+function bubbleForSelection(): CopyBubblePosition | null {
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.toString().trim()) return null;
+  const box = selection.getRangeAt(0).getBoundingClientRect();
+  if (!box.width && !box.height) return null;
+  const top = box.top - 46 >= 8 ? box.top - 46 : Math.min(box.bottom + 8, window.innerHeight - 52);
+  const left = Math.min(Math.max(box.left + box.width / 2 - 40, 8), window.innerWidth - 96);
+  return { left, top };
+}
+
 /**
  * Enables native tablet-style Stylus/Pen scrolling on a chat container:
  * - Normal pen drag smoothly scrolls the chat with inertial momentum (never highlights text!).
@@ -36,6 +53,7 @@ function capture(el: Element, pointerId: number) {
 export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) {
   const [penSelectMode, setPenSelectMode] = useState(false);
   const [penLockNoSelect, setPenLockNoSelect] = useState(false);
+  const [copyBubble, setCopyBubble] = useState<CopyBubblePosition | null>(null);
 
   const penSelectModeRef = useRef(penSelectMode);
   penSelectModeRef.current = penSelectMode;
@@ -60,21 +78,29 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
   useEffect(() => () => clearTimers(), [clearTimers]);
 
   // The browser must not scroll, pick a word or open a menu while the pen is selecting.
-  // Fingers are unaffected: only a pen press starts a selection drag.
+  // Fingers are unaffected: only a pen press starts a selection drag. Attached only in select
+  // mode: blocking touch listeners make every scroll wait for the page, which lags a busy chat.
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || !penSelectMode) return;
     const block = (e: Event) => {
       if (selectDragRef.current && e.cancelable) e.preventDefault();
     };
     const events = ['touchstart', 'touchmove', 'contextmenu'] as const;
     events.forEach((name) => el.addEventListener(name, block, { passive: false }));
-    return () => events.forEach((name) => el.removeEventListener(name, block));
-  }, [scrollRef]);
+    // The copy bubble belongs to a spot on screen: scrolling leaves it behind
+    const hideBubble = () => setCopyBubble(null);
+    el.addEventListener('scroll', hideBubble, { passive: true });
+    return () => {
+      events.forEach((name) => el.removeEventListener(name, block));
+      el.removeEventListener('scroll', hideBubble);
+    };
+  }, [scrollRef, penSelectMode]);
 
   const exitPenSelectMode = useCallback(() => {
     selectDragRef.current = null;
     setPenSelectMode(false);
+    setCopyBubble(null);
     window.getSelection()?.removeAllRanges();
   }, []);
 
@@ -90,6 +116,7 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
         // The pen's side button keeps its normal menu (copy)
         if (isInteractive || e.button !== 0) return;
         e.preventDefault();
+        setCopyBubble(null);
         window.getSelection()?.removeAllRanges();
         const caret = caretFromPoint(e.currentTarget, e.clientX, e.clientY);
         selectDragRef.current = {
@@ -196,6 +223,7 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
       if (selectDragRef.current?.pointerId === e.pointerId) {
         // The held-pen menu arrives just after the pen lifts; keep it blocked for that moment
         const ended = selectDragRef.current;
+        setCopyBubble(bubbleForSelection());
         window.setTimeout(() => {
           if (selectDragRef.current === ended) selectDragRef.current = null;
         }, 60);
@@ -236,6 +264,8 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
 
   return {
     penSelectMode,
+    copyBubble,
+    hideCopyBubble: useCallback(() => setCopyBubble(null), []),
     penLockNoSelect,
     exitPenSelectMode,
     penHandlers: {
