@@ -128,7 +128,7 @@ mod floating_hud {
 
     const WM_POINTERACTIVATE_MSG: u32 = 0x024B;
     const PA_NOACTIVATE_RES: isize = 3;
-    const WM_APP_BOUNCE_FOCUS: u32 = WM_APP + 0x51;
+    pub const WM_APP_BOUNCE_FOCUS: u32 = WM_APP + 0x51;
 
     /// When true, `main` floats as a pure non-activating HUD (clicks/scroll/pen never steal focus
     /// or wake the Windows Taskbar). Temporarily set to false ONLY while the user is typing in an input.
@@ -463,7 +463,11 @@ mod floating_hud {
             }
             if msg == WM_APP_BOUNCE_FOCUS {
                 restore_last_external_foreground();
-                lift_to_absolute_top_noactivate(hwnd);
+                // The window may have been hidden since this was posted. Lifting also shows it,
+                // which would leave a transparent window blocking clicks and pen input.
+                if IsWindowVisible(hwnd).as_bool() {
+                    lift_to_absolute_top_noactivate(hwnd);
+                }
                 return LRESULT(0);
             }
         }
@@ -658,6 +662,12 @@ pub fn activate_main_panel_for_input(window: &WebviewWindow) {
 
         if let Ok(raw_hwnd) = window.hwnd() {
             if floating_hud::is_typing_in(HWND(raw_hwnd.0)) {
+                return;
+            }
+            // A late request after hiding must not move the keyboard to an invisible window
+            if !unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(HWND(raw_hwnd.0)).as_bool()
+            } {
                 return;
             }
         }
@@ -1333,5 +1343,48 @@ pub fn start_native_resize(window: &WebviewWindow, direction: &str) -> Result<()
     {
         let _ = (window, direction);
         Ok(())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod hidden_window_tests {
+    use super::floating_hud;
+    use windows::core::w;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, IsWindowVisible, SendMessageW, WS_EX_NOACTIVATE, WS_POPUP,
+    };
+
+    /// A focus bounce can still be queued when the window is hidden. It used to show the window
+    /// again while its content stayed transparent, which blocked every click in that area.
+    #[test]
+    fn late_focus_bounce_does_not_bring_back_a_hidden_window() {
+        unsafe {
+            let hwnd = CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!("sunsync-test"),
+                WS_POPUP,
+                -32000,
+                -32000,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            floating_hud::install_subclass(hwnd, false);
+
+            floating_hud::lift_to_absolute_top_noactivate(hwnd);
+            assert!(IsWindowVisible(hwnd).as_bool());
+            floating_hud::hide_hwnd(hwnd);
+            SendMessageW(hwnd, floating_hud::WM_APP_BOUNCE_FOCUS, WPARAM(0), LPARAM(0));
+            let came_back = IsWindowVisible(hwnd).as_bool();
+
+            let _ = DestroyWindow(hwnd);
+            assert!(!came_back, "hidden window became visible again");
+        }
     }
 }

@@ -15,6 +15,8 @@ All notable changes to **SunSync** are documented in this file.
 - An answer could turn into one long red block when the model wrote `$$` right next to a multi-line formula. Existing messages are displayed correctly too.
 - The phone companion showed diagram buttons that only work on the PC (floating window, copy as image). Diagram zoom and download now work on the phone.
 - The Gemini CLI's background updater could flash a terminal window. SunSync now turns that updater off for its own calls.
+- After hiding the chat, its area could stay blocked for the pen and the mouse until the chat was shown and hidden again.
+- Holding the pen on text marked a single word and could not be extended. The same press now goes on into a drag that selects any amount of text and formulas.
 
 ### Changed
 - Cleaner model list: no "(latest)" suffixes, and Gemini CLI effort variants are one entry controlled by the thinking button.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
+import { caretFromPoint, extendSelection, wordAt, type TextRange } from './penSelection';
 
 interface PenGestureState {
   pointerId: number;
@@ -13,12 +14,23 @@ interface PenGestureState {
 
 const DRAG_THRESHOLD_PX = 6;
 const LONG_PRESS_SELECT_MS = 480;
+/** Dragging this close to the top / bottom edge scrolls while selecting. */
+const EDGE_SCROLL_PX = 28;
+
+function capture(el: Element, pointerId: number) {
+  try {
+    el.setPointerCapture(pointerId);
+  } catch {
+    // the pointer is already gone
+  }
+}
 
 /**
  * Enables native tablet-style Stylus/Pen scrolling on a chat container:
  * - Normal pen drag smoothly scrolls the chat with inertial momentum (never highlights text!).
  * - Holding the pen still (~480ms long-press) enters Text Select Mode so the user can freely
- *   highlight & copy text/equations with the pen.
+ *   highlight & copy text/equations with the pen: the same press can go straight on into a drag.
+ *   The selection is drawn here, because browsers only pick a single word for a held pen.
  * - Mouse and touch inputs remain 100% unaffected.
  */
 export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) {
@@ -29,6 +41,8 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
   penSelectModeRef.current = penSelectMode;
 
   const gestureRef = useRef<PenGestureState | null>(null);
+  /** The live selection drag; `anchor` is null until the pen touches text. */
+  const selectDragRef = useRef<{ pointerId: number; anchor: TextRange | null } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const momentumRafRef = useRef<number | null>(null);
 
@@ -45,7 +59,21 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
 
   useEffect(() => () => clearTimers(), [clearTimers]);
 
+  // The browser must not scroll, pick a word or open a menu while the pen is selecting.
+  // Fingers are unaffected: only a pen press starts a selection drag.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const block = (e: Event) => {
+      if (selectDragRef.current && e.cancelable) e.preventDefault();
+    };
+    const events = ['touchstart', 'touchmove', 'contextmenu'] as const;
+    events.forEach((name) => el.addEventListener(name, block, { passive: false }));
+    return () => events.forEach((name) => el.removeEventListener(name, block));
+  }, [scrollRef]);
+
   const exitPenSelectMode = useCallback(() => {
+    selectDragRef.current = null;
     setPenSelectMode(false);
     window.getSelection()?.removeAllRanges();
   }, []);
@@ -54,12 +82,23 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.pointerType !== 'pen') return;
 
-      // In Text Select Mode, allow normal pen text selection
-      if (penSelectModeRef.current) return;
-
       // Allow normal clicks on interactive controls unless user starts dragging
       const target = e.target as HTMLElement | null;
       const isInteractive = Boolean(target?.closest('button, a, input, textarea, select'));
+
+      if (penSelectModeRef.current) {
+        // The pen's side button keeps its normal menu (copy)
+        if (isInteractive || e.button !== 0) return;
+        e.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        const caret = caretFromPoint(e.currentTarget, e.clientX, e.clientY);
+        selectDragRef.current = {
+          pointerId: e.pointerId,
+          anchor: caret && { node: caret.node, start: caret.offset, end: caret.offset },
+        };
+        capture(e.currentTarget, e.pointerId);
+        return;
+      }
 
       clearTimers();
       setPenLockNoSelect(true);
@@ -75,12 +114,19 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
       };
 
       if (!isInteractive) {
+        const box = e.currentTarget;
+        const { pointerId, clientX, clientY } = e;
         longPressTimerRef.current = window.setTimeout(() => {
           const g = gestureRef.current;
           if (g && !g.dragging) {
             gestureRef.current = null;
             setPenLockNoSelect(false);
             setPenSelectMode(true);
+            // Mark the word under the pen; dragging on extends it
+            const anchor = wordAt(caretFromPoint(box, clientX, clientY));
+            selectDragRef.current = { pointerId, anchor };
+            if (anchor) extendSelection(anchor, { node: anchor.node, offset: anchor.end });
+            capture(box, pointerId);
           }
         }, LONG_PRESS_SELECT_MS);
       }
@@ -89,7 +135,22 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
   );
 
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType !== 'pen' || penSelectModeRef.current) return;
+    if (e.pointerType !== 'pen') return;
+    const drag = selectDragRef.current;
+    if (drag) {
+      if (drag.pointerId !== e.pointerId || !(e.buttons & 1)) return;
+      e.preventDefault();
+      const box = e.currentTarget;
+      const rect = box.getBoundingClientRect();
+      if (e.clientY < rect.top + EDGE_SCROLL_PX) box.scrollTop -= 8;
+      else if (e.clientY > rect.bottom - EDGE_SCROLL_PX) box.scrollTop += 8;
+      const caret = caretFromPoint(box, e.clientX, e.clientY);
+      if (!caret) return;
+      drag.anchor ??= { node: caret.node, start: caret.offset, end: caret.offset };
+      extendSelection(drag.anchor, caret);
+      return;
+    }
+    if (penSelectModeRef.current) return;
     const g = gestureRef.current;
     const el = scrollRef.current;
     if (!g || !el || g.pointerId !== e.pointerId) return;
@@ -130,6 +191,15 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
       if (longPressTimerRef.current !== null) {
         window.clearTimeout(longPressTimerRef.current);
         longPressTimerRef.current = null;
+      }
+
+      if (selectDragRef.current?.pointerId === e.pointerId) {
+        // The held-pen menu arrives just after the pen lifts; keep it blocked for that moment
+        const ended = selectDragRef.current;
+        window.setTimeout(() => {
+          if (selectDragRef.current === ended) selectDragRef.current = null;
+        }, 60);
+        return;
       }
 
       const g = gestureRef.current;

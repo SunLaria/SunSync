@@ -787,19 +787,22 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
 
       {/* Pen Text-Select Mode Indicator Pill (activated by long-pressing with stylus) */}
       {penSelectMode && (
-        <div className="flex items-center justify-between gap-2 border-b border-indigo-400/30 bg-indigo-500/15 px-3 py-1.5 text-[11px] text-indigo-200">
-          <span>
-            {isHe
-              ? 'מצב סימון טקסט בעט פעיל — סמן טקסט להעתקה'
-              : 'Pen text-select mode active — drag to highlight text'}
-          </span>
-          <button
-            type="button"
-            onClick={exitPenSelectMode}
-            className="rounded-md bg-indigo-500 px-2 py-0.5 text-[10.5px] font-medium text-white transition hover:bg-indigo-600"
-          >
-            {isHe ? 'חזור לגלילה' : 'Back to scroll'}
-          </button>
+        // Floats over the chat: taking up space would shift the text away from under the pen
+        <div className="relative z-20 h-0 shrink-0">
+          <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-2 border-b border-indigo-400/40 bg-[#23264f]/95 px-3 py-1.5 text-[11px] text-indigo-100">
+            <span>
+              {isHe
+                ? 'מצב סימון טקסט בעט פעיל — סמן טקסט להעתקה'
+                : 'Pen text-select mode active — drag to highlight text'}
+            </span>
+            <button
+              type="button"
+              onClick={exitPenSelectMode}
+              className="rounded-md bg-indigo-500 px-2 py-0.5 text-[10.5px] font-medium text-white transition hover:bg-indigo-600"
+            >
+              {isHe ? 'חזור לגלילה' : 'Back to scroll'}
+            </button>
+          </div>
         </div>
       )}
 
