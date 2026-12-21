@@ -14,7 +14,8 @@ class FakeElement {
   setPointerCapture() {}
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 0));
+// one frame (the tests have no requestAnimationFrame, so frames are 16 ms timers)
+const settle = () => new Promise((r) => setTimeout(r, 25));
 
 describe('attachWindowDrag', () => {
   let listeners: Record<string, (e: unknown) => void>;
@@ -67,6 +68,21 @@ describe('attachWindowDrag', () => {
     fire('pointermove', { screenX: 300 });
     await settle();
     expect(moves).toHaveLength(2);
+  });
+
+  it('keeps following even when a window move never answers', async () => {
+    vi.unstubAllGlobals();
+    vi.stubGlobal('window', win);
+    vi.stubGlobal('Element', FakeElement);
+    listeners = {};
+    const sent: number[] = [];
+    attachWindowDrag({ position: async () => [0, 0], moveTo: (x) => (sent.push(x), new Promise(() => {})) }, false);
+    fire('pointerdown');
+    for (let i = 1; i <= 3; i++) {
+      fire('pointermove', { screenX: 100 + i * 10 });
+      await settle();
+    }
+    expect(sent).toEqual([20, 40, 60]);
   });
 
   it('a double tap moves nothing', async () => {

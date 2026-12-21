@@ -472,6 +472,7 @@ pub fn run() {
             commands::begin_window_drag,
             commands::move_window_with_cursor,
             commands::move_window_to,
+            commands::log_window_drag,
             commands::start_region_capture,
             commands::capture_full_virtual_screen,
             commands::complete_region_capture,

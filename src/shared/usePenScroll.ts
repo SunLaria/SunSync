@@ -52,7 +52,9 @@ function bubbleForSelection(): CopyBubblePosition | null {
  */
 export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) {
   const [penSelectMode, setPenSelectMode] = useState(false);
-  const [penLockNoSelect, setPenLockNoSelect] = useState(false);
+  // Kept for callers; always false. Toggling a no-select class on the whole chat restyled every
+  // message on each pen press, which froze long chats for ~0.1 s at the start and end of a scroll.
+  const penLockNoSelect = false;
   const [copyBubble, setCopyBubble] = useState<CopyBubblePosition | null>(null);
 
   const penSelectModeRef = useRef(penSelectMode);
@@ -128,7 +130,8 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
       }
 
       clearTimers();
-      setPenLockNoSelect(true);
+      // Stops the pen from starting a text selection, without restyling the chat
+      if (!target?.closest('input, textarea, [contenteditable="true"]')) e.preventDefault();
 
       gestureRef.current = {
         pointerId: e.pointerId,
@@ -147,7 +150,6 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
           const g = gestureRef.current;
           if (g && !g.dragging) {
             gestureRef.current = null;
-            setPenLockNoSelect(false);
             setPenSelectMode(true);
             // Mark the word under the pen; dragging on extends it
             const anchor = wordAt(caretFromPoint(box, clientX, clientY));
@@ -232,7 +234,6 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
 
       const g = gestureRef.current;
       gestureRef.current = null;
-      setPenLockNoSelect(false);
 
       if (!g || g.pointerId !== e.pointerId) return;
       if (g.dragging) {

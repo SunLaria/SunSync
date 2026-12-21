@@ -251,38 +251,91 @@ pub fn start_resize_window(app: AppHandle, direction: String) -> Result<(), Stri
 #[derive(Serialize)]
 pub struct WindowDragStart {
     window: (i32, i32),
-    /// Cursor position relative to the window's corner.
+    /// Mouse cursor relative to the window's corner (only used for mouse drags).
     grab: (i32, i32),
 }
 
+/// The window's top-left corner in physical pixels, read straight from Windows.
+fn window_corner(window: &tauri::WebviewWindow) -> Result<(i32, i32), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        let hwnd = HWND(window.hwnd().map_err(|e| e.to_string())?.0);
+        let mut rect = RECT::default();
+        unsafe { GetWindowRect(hwnd, &mut rect) }.map_err(|e| e.to_string())?;
+        Ok((rect.left, rect.top))
+    }
+    #[cfg(not(windows))]
+    {
+        let pos = window.outer_position().map_err(|e| e.to_string())?;
+        Ok((pos.x, pos.y))
+    }
+}
+
+// The drag commands are async so they run off the UI thread: a busy UI thread must not hold
+// every step of the drag back.
+
 /// Start of a title-bar drag of the calling window, in physical pixels.
 #[tauri::command]
-pub fn begin_window_drag(window: tauri::WebviewWindow) -> Result<WindowDragStart, String> {
-    let pos = window.outer_position().map_err(|e| e.to_string())?;
-    let cursor = window.cursor_position().map_err(|e| e.to_string())?;
-    Ok(WindowDragStart {
-        window: (pos.x, pos.y),
-        grab: (cursor.x as i32 - pos.x, cursor.y as i32 - pos.y),
-    })
+pub async fn begin_window_drag(window: tauri::WebviewWindow) -> Result<WindowDragStart, String> {
+    let corner = window_corner(&window)?;
+    // A finger does not need the mouse cursor, so a missing cursor must not stop the drag
+    let grab = window
+        .cursor_position()
+        .map(|c| (c.x as i32 - corner.0, c.y as i32 - corner.1))
+        .unwrap_or((0, 0));
+    Ok(WindowDragStart { window: corner, grab })
 }
 
 /// Keeps the calling window under the mouse cursor while its title bar is dragged.
 #[tauri::command]
-pub fn move_window_with_cursor(
+pub async fn move_window_with_cursor(
     window: tauri::WebviewWindow,
     grab_x: i32,
     grab_y: i32,
 ) -> Result<(), String> {
     let cursor = window.cursor_position().map_err(|e| e.to_string())?;
-    move_window_to(window, cursor.x as i32 - grab_x, cursor.y as i32 - grab_y)
+    move_window_to(window, cursor.x as i32 - grab_x, cursor.y as i32 - grab_y).await
 }
 
-/// Moves the calling window while the pen drags its title bar.
+/// Moves the calling window while a finger drags its title bar.
 #[tauri::command]
-pub fn move_window_to(window: tauri::WebviewWindow, x: i32, y: i32) -> Result<(), String> {
-    window
-        .set_position(tauri::PhysicalPosition::new(x, y))
+pub async fn move_window_to(window: tauri::WebviewWindow, x: i32, y: i32) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+            SWP_NOZORDER,
+        };
+        let hwnd = HWND(window.hwnd().map_err(|e| e.to_string())?.0);
+        // Async: queued to the window's own thread without waiting for it
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS,
+            )
+        }
         .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        window
+            .set_position(tauri::PhysicalPosition::new(x, y))
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// One line per window drag, so a drag that stops or lags can be understood from the log.
+#[tauri::command]
+pub fn log_window_drag(summary: String) {
+    crate::diagnostics::record("info", "window-drag", summary.chars().take(300).collect::<String>());
 }
 
 // ============================================================================
