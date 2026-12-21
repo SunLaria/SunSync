@@ -115,19 +115,20 @@ try {
         }
     }
 
+    # Older versions stay in the bundle folder, so always pick files of this version only
     Write-Host "[4/5] Collecting MSI & NSIS Installers..." -ForegroundColor Cyan
-    $NsisFiles = Get-ChildItem (Join-Path $Root "src-tauri\target\release\bundle\nsis\*.exe") -ErrorAction SilentlyContinue
+    $NsisFiles = Get-ChildItem (Join-Path $Root "src-tauri\target\release\bundle\nsis\*_${AppVersion}_*.exe") -ErrorAction SilentlyContinue
     foreach ($f in $NsisFiles) {
         Copy-Item $f.FullName (Join-Path $ReleaseDir "SunSync-Setup.exe")
     }
-    $MsiFiles = Get-ChildItem (Join-Path $Root "src-tauri\target\release\bundle\msi\*.msi") -ErrorAction SilentlyContinue
+    $MsiFiles = Get-ChildItem (Join-Path $Root "src-tauri\target\release\bundle\msi\*_${AppVersion}_*.msi") -ErrorAction SilentlyContinue
     foreach ($f in $MsiFiles) {
         Copy-Item $f.FullName (Join-Path $ReleaseDir "SunSync.msi")
     }
 
     if ($SigningKey) {
         Write-Host "      Signing portable zip and writing latest.json for the in-app updater..." -ForegroundColor Cyan
-        foreach ($pair in @(@("nsis\*.exe.sig", "SunSync-Setup.exe.sig"), @("msi\*.msi.sig", "SunSync.msi.sig"))) {
+        foreach ($pair in @(@("nsis\*_${AppVersion}_*.exe.sig", "SunSync-Setup.exe.sig"), @("msi\*_${AppVersion}_*.msi.sig", "SunSync.msi.sig"))) {
             $sig = Get-ChildItem (Join-Path $Root ("src-tauri\target\release\bundle\" + $pair[0])) -ErrorAction SilentlyContinue | Select-Object -First 1
             if (-not $sig) { throw "Missing updater signature for $($pair[1]). Was the build run with the signing key?" }
             Copy-Item $sig.FullName (Join-Path $ReleaseDir $pair[1])
