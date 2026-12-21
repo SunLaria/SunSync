@@ -1294,9 +1294,9 @@ export const SettingsModal: React.FC = () => {
                         [
                           { id: 'auto', he: 'אוטו', en: 'Auto' },
                           { id: 'low', he: 'נמוך', en: 'Low' },
-                          { id: 'medium', he: 'בינוני', en: 'Med' },
+                          { id: 'medium', he: 'בינוני', en: 'Medium' },
                           { id: 'high', he: 'גבוה', en: 'High' },
-                          { id: 'xhigh', he: 'מקס׳', en: 'X-High' },
+                          { id: 'xhigh', he: 'גבוה מאוד', en: 'Very high' },
                         ] as Array<{ id: ThinkingLevel; he: string; en: string }>
                       ).map((opt) => {
                         const active = settings.thinkingLevel === opt.id;
@@ -1305,7 +1305,7 @@ export const SettingsModal: React.FC = () => {
                             key={opt.id}
                             type="button"
                             onClick={() => updateSettings({ thinkingLevel: opt.id })}
-                            className={`rounded-lg border py-1.5 text-center text-[10.5px] font-medium transition ${
+                            className={`whitespace-nowrap rounded-lg border px-0.5 py-1.5 text-center text-[10.5px] font-medium transition ${
                               active
                                 ? 'border-violet-400 bg-violet-500/20 text-violet-300 ring-1 ring-violet-400/40'
                                 : 'border-black/10 bg-surface text-ink-secondary hover:border-accent/40 hover:text-ink dark:border-white/10'

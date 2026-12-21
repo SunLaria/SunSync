@@ -656,10 +656,10 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                     : settings.thinkingLevel === 'low'
                       ? isHe ? 'נמוך' : 'Low'
                       : settings.thinkingLevel === 'medium'
-                        ? isHe ? 'בינוני' : 'Med'
+                        ? isHe ? 'בינוני' : 'Medium'
                         : settings.thinkingLevel === 'high'
                           ? isHe ? 'גבוה' : 'High'
-                          : isHe ? 'מקסימלי' : 'X-High'}
+                          : isHe ? 'גבוה מאוד' : 'Very high'}
                 </span>
               </button>
 
@@ -677,10 +677,10 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                   {(
                     [
                       { id: 'auto', he: 'אוטומטי', en: 'Auto' },
-                      { id: 'low', he: 'נמוך (Low)', en: 'Low' },
-                      { id: 'medium', he: 'בינוני (Medium)', en: 'Medium' },
-                      { id: 'high', he: 'גבוה (High)', en: 'High' },
-                      { id: 'xhigh', he: 'גבוה מאוד', en: 'Extra-High' },
+                      { id: 'low', he: 'נמוך', en: 'Low' },
+                      { id: 'medium', he: 'בינוני', en: 'Medium' },
+                      { id: 'high', he: 'גבוה', en: 'High' },
+                      { id: 'xhigh', he: 'גבוה מאוד', en: 'Very high' },
                     ] as Array<{ id: ThinkingLevel; he: string; en: string }>
                   ).map((opt) => {
                     const active = settings.thinkingLevel === opt.id;
