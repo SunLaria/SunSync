@@ -459,6 +459,11 @@ pub async fn start_region_capture(
     Ok(())
 }
 
+fn capture_quality(state: &AppState) -> capture::CaptureQuality {
+    let saved = state.db.get_setting("capture_quality").ok().flatten();
+    capture::CaptureQuality::from_setting(saved.as_deref())
+}
+
 /// Captures the entire virtual screen (all monitors stitched) and immediately dispatches it.
 #[tauri::command]
 pub async fn capture_full_virtual_screen(
@@ -500,9 +505,10 @@ pub async fn capture_full_virtual_screen(
     let had_visible = hide_rx.await.unwrap_or(false);
     tokio::time::sleep(Duration::from_millis(if had_visible { 90 } else { 10 })).await;
 
-    let shot = tokio::task::spawn_blocking(|| {
+    let quality = capture_quality(&state);
+    let shot = tokio::task::spawn_blocking(move || {
         let captured = capture::capture_virtual_screen()?;
-        capture::compress_in_memory(DynamicImage::ImageRgba8(captured.image), 2048, 92)
+        capture::encode_capture(DynamicImage::ImageRgba8(captured.image), quality)
     })
     .await
     .map_err(|e| format!("Full capture thread error: {e}"))??;
@@ -545,6 +551,8 @@ pub async fn complete_region_capture(
         ),
     );
 
+    let quality = capture_quality(&state);
+
     // Grab frozen buffer immediately so cropping/JPEG encoding can run IN PARALLEL with hiding the overlay!
     let frozen_capture = {
         let mut guard = state.pending_capture.lock().map_err(|e| e.to_string())?;
@@ -564,7 +572,7 @@ pub async fn complete_region_capture(
     let shot = if let Some(captured) = frozen_capture {
         // Frozen mode: crop & compress concurrently while overlay hides -> near-zero transition latency!
         let crop_task =
-            tokio::task::spawn_blocking(move || capture::crop_and_compress(&captured, region, 2048));
+            tokio::task::spawn_blocking(move || capture::crop_and_compress(&captured, region, quality));
         let _ = hide_rx.await;
         crop_task
             .await
@@ -584,7 +592,7 @@ pub async fn complete_region_capture(
         let captured = tokio::task::spawn_blocking(capture::capture_virtual_screen)
             .await
             .map_err(|e| format!("Live capture thread panicked: {e}"))??;
-        tokio::task::spawn_blocking(move || capture::crop_and_compress(&captured, region, 2048))
+        tokio::task::spawn_blocking(move || capture::crop_and_compress(&captured, region, quality))
             .await
             .map_err(|e| {
                 let msg = format!("Crop thread error: {e}");

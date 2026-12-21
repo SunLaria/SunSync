@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getDirection, STRINGS } from '@shared/i18n';
+import { usePenWindowDrag } from '@shared/usePenWindowDrag';
 import type { CompanionStatus, QuickActionCaptureEvent } from '@shared/types';
 import { tauriApi } from '@/lib/tauri';
 import { useAppStore } from '@/store/useAppStore';
@@ -199,6 +200,14 @@ export const App: React.FC = () => {
         useAppStore.getState().stopStreaming();
       });
 
+      const u14 = await tauriApi.listen<boolean>('companion-pc-display-request', (openOnPc) => {
+        if (!active) return;
+        useAppStore
+          .getState()
+          .updateSettings({ companionPcBehavior: openOnPc ? 'both' : 'companion_only' })
+          .catch(console.error);
+      });
+
       const u12 = await tauriApi.listen<boolean>('viewer-pointer', (inside) => {
         viewerHoverRef.current = inside;
         markActivity();
@@ -208,7 +217,7 @@ export const App: React.FC = () => {
         markActivity();
       });
 
-      unlisteners.push(u12, u13, u1, u1b, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11);
+      unlisteners.push(u12, u13, u14, u1, u1b, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11);
     };
 
     setup();
@@ -286,6 +295,8 @@ export const App: React.FC = () => {
     settingsOpen,
     triggerAnimatedClose,
   ]);
+
+  usePenWindowDrag(tauriApi.startMoveWindow);
 
   const beginResize =
     (dir: 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw') =>

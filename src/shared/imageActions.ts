@@ -1,4 +1,4 @@
-import { tauriApi } from '@/lib/tauri';
+import { isTauriRuntime, tauriApi } from '@/lib/tauri';
 
 /** Base64 of any text (UTF-8 safe). */
 export function textToBase64(text: string): string {
@@ -49,8 +49,27 @@ export async function copyImageDataUrlToClipboard(dataUrl: string): Promise<bool
   }
 }
 
-/** Opens a "Save As" dialog so the user picks the folder and file name. */
+/** Saves to the phone's own downloads: the companion page has no access to the PC's dialogs. */
+async function downloadInBrowser(src: string, suggestedName: string): Promise<void> {
+  // Phone galleries cannot open SVG files, so diagrams are saved as PNG
+  const isSvg = src.startsWith('data:image/svg+xml');
+  const blob = await (await fetch(isSvg ? await toPngDataUrl(src) : src)).blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = isSvg ? suggestedName.replace(/\.svg$/, '.png') : suggestedName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/** Opens a "Save As" dialog on the PC, or downloads the picture on the phone companion. */
 export async function saveImageDataUrl(dataUrl: string, suggestedName: string): Promise<void> {
   if (!dataUrl) return;
+  if (!isTauriRuntime()) {
+    await downloadInBrowser(dataUrl, suggestedName).catch(console.error);
+    return;
+  }
   await tauriApi.saveFile(dataUrlToBase64(dataUrl), suggestedName).catch(console.error);
 }

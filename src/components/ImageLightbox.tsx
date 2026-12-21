@@ -1,13 +1,14 @@
 import React, { useEffect } from 'react';
-import { X } from 'lucide-react';
+import { Download, X } from 'lucide-react';
 import { useAppStore } from '@/store/useAppStore';
 
 interface ImageLightboxProps {
   src: string | null;
   onClose: () => void;
+  onDownload?: (src: string) => void;
 }
 
-export const ImageLightbox: React.FC<ImageLightboxProps> = ({ src, onClose }) => {
+export const ImageLightbox: React.FC<ImageLightboxProps> = ({ src, onClose, onDownload }) => {
   const isHe = useAppStore((s) => s.settings.language === 'he');
   useEffect(() => {
     if (!src) return;
@@ -33,6 +34,19 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ src, onClose }) =>
       >
         <X className="h-5 w-5" />
       </button>
+      {onDownload && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDownload(src);
+          }}
+          className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-2 text-xs font-medium text-white transition hover:bg-white/20"
+        >
+          <Download className="h-4 w-4" />
+          <span>{isHe ? 'שמור למכשיר' : 'Save to device'}</span>
+        </button>
+      )}
       <img
         src={src}
         alt="Screenshot preview"

@@ -199,6 +199,14 @@ fn base_command(path: &Path) -> Command {
     if is_claude {
         cmd.env("DISABLE_AUTOUPDATER", "1");
     }
+    // agy's own background updater opens a visible terminal window (at most every 15 minutes)
+    let is_agy = path
+        .file_stem()
+        .map(|n| n.eq_ignore_ascii_case("agy"))
+        .unwrap_or(false);
+    if is_agy {
+        cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+    }
     if let Some(h) = isolated_home() {
         cmd.env("USERPROFILE", &h)
             .env("HOME", &h)

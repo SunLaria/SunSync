@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { copyImageDataUrlToClipboard, saveImageDataUrl } from '@shared/imageActions';
 import { copyTextToClipboard } from '@shared/clipboard';
+import { usePenWindowDrag } from '@shared/usePenWindowDrag';
 import { isRtlDocument } from '@shared/pdfUtils';
 
 interface ViewerPayload {
@@ -121,6 +122,8 @@ export const ImageViewerWindow: React.FC = () => {
         : 'png';
     void saveImageDataUrl(src, `sunsync-pinned.${ext}`);
   };
+
+  usePenWindowDrag(() => invoke('start_resize_viewer', { direction: 'move' }));
 
   const beginResize =
     (dir: 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw') =>

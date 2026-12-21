@@ -34,6 +34,7 @@ import {
 import { STRINGS } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
 import type {
+  CaptureQuality,
   ChatFontFamily,
   PenHardwareInfo,
   ProviderId,
@@ -1844,6 +1845,51 @@ export const SettingsModal: React.FC = () => {
                     {isHe ? 'מסך חי' : 'Live'}
                   </button>
                 </div>
+              </div>
+            </div>
+
+            {/* Capture quality */}
+            <div className="space-y-2.5 rounded-2xl border border-black/10 bg-surface-elevated p-3.5 shadow-sm dark:border-white/[0.08]">
+              <div>
+                <div className="font-semibold text-ink">{isHe ? 'איכות הלכידה' : 'Capture quality'}</div>
+                <div className="text-[11px] text-ink-secondary">
+                  {isHe
+                    ? 'איכות גבוהה יותר מחדדת טקסט קטן ומסך מלא, אבל התשובה עשויה להיות איטית יותר ולצרוך יותר טוקנים.'
+                    : 'Higher quality sharpens small text and full-screen captures, but answers may be slower and use more tokens.'}
+                </div>
+              </div>
+              <div role="radiogroup" className="grid grid-cols-2 gap-1.5 min-[460px]:grid-cols-4">
+                {(
+                  [
+                    { id: 'economy', he: 'חסכונית', en: 'Economy', heNote: 'הכי מהיר', enNote: 'Fastest' },
+                    { id: 'balanced', he: 'מאוזנת', en: 'Balanced', heNote: 'מומלץ', enNote: 'Recommended' },
+                    { id: 'high', he: 'גבוהה', en: 'High', heNote: 'טקסט קטן ונוסחאות', enNote: 'Small text & math' },
+                    { id: 'original', he: 'מקורית', en: 'Original', heNote: 'ללא הקטנה', enNote: 'No downscaling' },
+                  ] as Array<{ id: CaptureQuality; he: string; en: string; heNote: string; enNote: string }>
+                ).map((opt) => {
+                  const active = settings.captureQuality === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => updateSettings({ captureQuality: opt.id })}
+                      className={`rounded-xl border px-2 py-2 text-center transition ${
+                        active
+                          ? 'border-accent bg-accent-soft ring-1 ring-accent/40'
+                          : 'border-black/10 bg-surface hover:border-accent/40 dark:border-white/10'
+                      }`}
+                    >
+                      <div className={`text-[11.5px] font-semibold ${active ? 'text-accent' : 'text-ink'}`}>
+                        {isHe ? opt.he : opt.en}
+                      </div>
+                      <div className="mt-0.5 text-[10px] leading-tight text-ink-muted">
+                        {isHe ? opt.heNote : opt.enNote}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

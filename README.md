@@ -50,6 +50,14 @@
 
 <img src="docs/images/demo-code.png" alt="SunSync מצביע על באג בעורך קוד" />
 
+### 🆕 חדש בגרסה 1.1.3
+
+- **🖼️ איכות לכידה לבחירתכם:** חסכונית, מאוזנת, גבוהה או מקורית, בהגדרות ← לכידה.
+- **➗ מתמטיקה מכל ספק AI:** כל צורות הכתיבה הנפוצות של LaTeX מוצגות כנוסחאות, כולל כימיה, פיזיקה ויחידות, בצ׳אט, בנייד וב-PDF.
+- **🧠 רמת חשיבה גם במנוי:** הכפתור עובד עכשיו גם עם Claude, Codex ו-Gemini דרך ה-CLI.
+- **📱 Companion משופר:** מתג "פתח צ׳אט גם במחשב", כפתור עצירה אדום בזמן תשובה, ושמירת תמונות ותרשימים למכשיר.
+- **🖊️ הזזת הצ׳אט עם העט**, ולא רק שינוי גודל.
+
 ### 🆕 חדש בגרסה 1.1.2
 
 - **🔑 מתחברים עם המנוי שלכם (CLI):** Claude, ChatGPT (Codex) ו-Gemini דרך ה-CLI הרשמי שכבר מחובר אצלכם. בלי טוקנים: SunSync לא רואה סיסמאות, מריצה את ה-CLI בלי כלים ובלי גישה לקבצים, ולעולם לא עוברת למודל אחר בלי ידיעתכם. כדאי לוודא שהשימוש תואם לתנאי המנוי שלכם.
@@ -179,6 +187,13 @@ When a pen/stylus digitizer is detected on your Windows PC, SunSync unlocks a de
 </div>
 
 ---
+
+### 🆕 New in 1.1.3
+- **🖼️ Capture quality of your choice** — Economy, Balanced, High or Original, in Settings → Capture.
+- **➗ Math from every AI provider** — all common LaTeX notations render as formulas, including chemistry, physics and units, in the chat, on the phone and in PDFs.
+- **🧠 Thinking level for subscriptions** — the thinking button now works with the Claude, Codex and Gemini CLIs.
+- **📱 Better companion** — an "Also open the chat on the PC" switch, a red stop button while answering, and saving images and diagrams to the phone.
+- **🖊️ Move the chat with a pen**, not only resize it.
 
 ### 🆕 New in 1.1.2
 - **🔑 Connect with your own subscription (CLI)** — use your Claude, ChatGPT (Codex) or Gemini plan through the official CLI you already signed in to. No tokens: SunSync never sees passwords, runs the CLI without tools or file access, and never silently switches models. Make sure your usage fits your plan's terms.

@@ -520,6 +520,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     if (patch.freezeScreenOnCapture !== undefined) {
       await tauriApi.dbSetSetting('freeze_screen_on_capture', String(next.freezeScreenOnCapture));
     }
+    if (patch.captureQuality !== undefined) {
+      await tauriApi.dbSetSetting('capture_quality', next.captureQuality);
+    }
     if (patch.panelDock !== undefined) {
       await tauriApi.dbSetSetting('panel_dock', next.panelDock);
       await tauriApi.setPanelDockPosition(next.panelDock).catch(() => {});
@@ -767,6 +770,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           },
         ],
       }));
+      // A phone that asked must not keep waiting for an answer that will not come
+      if (opts?.targetConversationId) {
+        await tauriApi
+          .companionBroadcast({
+            type: 'stream_end',
+            conversation_id: opts.targetConversationId,
+            message_id: '',
+            content: '',
+            error: capMsg,
+          })
+          .catch(() => {});
+      }
       return;
     }
 

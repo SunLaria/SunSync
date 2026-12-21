@@ -255,27 +255,75 @@ pub fn compress_in_memory(
     })
 }
 
-/// Encodes a cropped region as 100% lossless fast PNG for small/medium captures (zero JPEG blur
-/// on dark-mode text, code, and tiny LaTeX formulas), falling back to crisp JPEG-94 for huge crops.
-pub fn compress_region_crisp(
+/// Largest base64 image sent to an AI provider. A conversation re-sends its recent images with every
+/// question, so this keeps a whole request under the strictest provider limits.
+const MAX_IMAGE_B64_CHARS: usize = 3_000_000;
+
+/// User-selected capture quality (Settings -> Capture).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureQuality {
+    Economy,
+    Balanced,
+    High,
+    Original,
+}
+
+impl CaptureQuality {
+    pub fn from_setting(value: Option<&str>) -> Self {
+        match value {
+            Some("economy") => Self::Economy,
+            Some("high") => Self::High,
+            Some("original") => Self::Original,
+            _ => Self::Balanced,
+        }
+    }
+
+    /// Longest side in pixels. "Original" only shrinks beyond what vision APIs accept at all.
+    fn max_dimension(self) -> u32 {
+        match self {
+            Self::Economy => 1280,
+            Self::Balanced => 2048,
+            Self::High => 3072,
+            Self::Original => 7680,
+        }
+    }
+
+    /// (max pixels, max bytes) for which a lossless PNG is used instead of JPEG.
+    fn lossless_limits(self) -> (u64, usize) {
+        match self {
+            Self::Economy | Self::Balanced => (1_100_000, 900 * 1024),
+            Self::High => (4_000_000, 1_800 * 1024),
+            Self::Original => (u64::MAX, 2_190 * 1024),
+        }
+    }
+
+    fn jpeg_quality(self) -> u8 {
+        match self {
+            Self::Economy => 85,
+            Self::Balanced => 94,
+            Self::High => 95,
+            Self::Original => 97,
+        }
+    }
+}
+
+/// Encodes a capture for AI vision at the chosen quality: lossless PNG while it stays small (zero
+/// blur on dark-mode text, code and tiny formulas), otherwise crisp JPEG. An image that would be
+/// too big to send is compressed further instead of failing.
+pub fn encode_capture(
     img: DynamicImage,
-    max_dimension: u32,
+    quality: CaptureQuality,
 ) -> Result<ProcessedScreenshot, String> {
-    let (w, h) = (img.width(), img.height());
-    let resized = if w > max_dimension || h > max_dimension {
-        img.resize(max_dimension, max_dimension, imageops::FilterType::CatmullRom)
+    let max = quality.max_dimension();
+    let mut img = if img.width() > max || img.height() > max {
+        img.resize(max, max, imageops::FilterType::CatmullRom)
     } else {
         img
     };
 
-    let final_w = resized.width();
-    let final_h = resized.height();
-    let pixels = (final_w as u64) * (final_h as u64);
-
-    // For typical region crops (<= 1.1M pixels, e.g. ~1200x900), lossless fast PNG gives
-    // pixel-perfect text & formula sharpness with tiny size (~60-220 KB) and ~20ms encode time.
-    if pixels <= 1_100_000 {
-        let rgb = resized.to_rgb8();
+    let (max_pixels, max_bytes) = quality.lossless_limits();
+    if (img.width() as u64) * (img.height() as u64) <= max_pixels {
+        let rgb = img.to_rgb8();
         let mut buf = Vec::with_capacity(96 * 1024);
         let encoder = PngEncoder::new_with_quality(
             Cursor::new(&mut buf),
@@ -283,20 +331,38 @@ pub fn compress_region_crisp(
             PngFilterType::Sub,
         );
         if encoder
-            .write_image(rgb.as_raw(), final_w, final_h, image::ExtendedColorType::Rgb8)
+            .write_image(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                image::ExtendedColorType::Rgb8,
+            )
             .is_ok()
-            && buf.len() <= 900 * 1024
+            && buf.len() <= max_bytes
         {
             return Ok(ProcessedScreenshot {
                 mime_type: "image/png".to_string(),
                 data_base64: BASE64.encode(&buf),
-                width: final_w,
-                height: final_h,
+                width: rgb.width(),
+                height: rgb.height(),
             });
         }
     }
 
-    compress_in_memory(resized, max_dimension, 94)
+    let mut jpeg_quality = quality.jpeg_quality();
+    loop {
+        let side = img.width().max(img.height());
+        let shot = compress_in_memory(img.clone(), side, jpeg_quality)?;
+        if shot.data_base64.len() <= MAX_IMAGE_B64_CHARS || side <= 1024 {
+            return Ok(shot);
+        }
+        if jpeg_quality > 80 {
+            jpeg_quality = jpeg_quality.saturating_sub(8).max(80);
+        } else {
+            let smaller = side * 4 / 5;
+            img = img.resize(smaller, smaller, imageops::FilterType::CatmullRom);
+        }
+    }
 }
 
 /// Quickly reads virtual desktop bounds & monitor rects without freezing/capturing pixels
@@ -395,10 +461,10 @@ pub fn crop_rgba(
 pub fn crop_and_compress(
     captured: &CapturedVirtualScreen,
     region: NormalizedRegion,
-    max_dimension: u32,
+    quality: CaptureQuality,
 ) -> Result<ProcessedScreenshot, String> {
     let cropped = crop_rgba(captured, region)?;
-    compress_region_crisp(DynamicImage::ImageRgba8(cropped), max_dimension)
+    encode_capture(DynamicImage::ImageRgba8(cropped), quality)
 }
 
 /// Builds a standard Windows `CF_DIB` buffer (40-byte BITMAPINFOHEADER + bottom-up 32-bit BGRA pixels)
@@ -604,6 +670,42 @@ mod tests {
     use super::*;
     use image::RgbaImage;
 
+    /// Worst case for compression: random noise.
+    fn noise(w: u32, h: u32) -> DynamicImage {
+        let mut seed = 0x9E37_79B9_u32;
+        DynamicImage::ImageRgba8(RgbaImage::from_fn(w, h, |_, _| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let [r, g, b, _] = seed.to_le_bytes();
+            image::Rgba([r, g, b, 255])
+        }))
+    }
+
+    #[test]
+    fn capture_quality_controls_the_resolution() {
+        for (setting, width) in [
+            ("economy", 1280),
+            ("balanced", 2048),
+            ("high", 3072),
+            ("original", 4000),
+            ("??", 2048),
+        ] {
+            let wide = RgbaImage::from_pixel(4000, 500, image::Rgba([9, 60, 180, 255]));
+            let quality = CaptureQuality::from_setting(Some(setting));
+            let shot = encode_capture(DynamicImage::ImageRgba8(wide), quality).unwrap();
+            assert_eq!(shot.width, width, "{setting}");
+        }
+        assert_eq!(CaptureQuality::from_setting(None), CaptureQuality::Balanced);
+    }
+
+    #[test]
+    fn oversized_captures_are_compressed_instead_of_rejected() {
+        let shot = encode_capture(noise(2000, 1200), CaptureQuality::Original).unwrap();
+        assert!(shot.data_base64.len() <= MAX_IMAGE_B64_CHARS);
+        assert!(shot.width >= 1024);
+    }
+
     #[test]
     fn crop_and_compress_clamps_normalized_coords_and_rejects_tiny_regions() {
         let img = RgbaImage::from_pixel(200, 100, image::Rgba([24, 60, 180, 255]));
@@ -624,7 +726,7 @@ mod tests {
             width: 0.01,
             height: 0.01,
         };
-        assert!(crop_and_compress(&screen, tiny, 1600).is_err());
+        assert!(crop_and_compress(&screen, tiny, CaptureQuality::Balanced).is_err());
 
         let clamped = NormalizedRegion {
             x: 0.5,
@@ -632,7 +734,7 @@ mod tests {
             width: 1.5,
             height: 1.5,
         };
-        let shot = crop_and_compress(&screen, clamped, 1600).unwrap();
+        let shot = crop_and_compress(&screen, clamped, CaptureQuality::Balanced).unwrap();
         assert_eq!(shot.width, 100);
         assert_eq!(shot.height, 50);
         assert!(!shot.data_base64.is_empty());

@@ -89,6 +89,12 @@ struct RegenerateBody {
     message_id: String,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PcDisplayBody {
+    open_on_pc: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompanionFollowUpEvent {
@@ -465,6 +471,10 @@ pub async fn start_server(
         .route("/api/conversations/{id}/followup", post(api_send_followup))
         .route("/api/conversations/{id}/regenerate", post(api_regenerate))
         .route("/api/stop", post(api_stop_stream))
+        .route(
+            "/api/pc-display",
+            get(api_get_pc_display).post(api_set_pc_display),
+        )
         .route("/api/attachments/{id}", get(api_get_attachment))
         .route("/ws", get(ws_handler))
         .fallback_service(static_service)
@@ -920,6 +930,63 @@ async fn api_stop_stream(
     }
     let _ = state.app.emit("companion-stop-request", ());
     (StatusCode::ACCEPTED, Json(serde_json::json!({"stopped": true}))).into_response()
+}
+
+/// Whether answers also open the chat on the PC while a phone is connected.
+async fn api_get_pc_display(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let port = *state.runtime.port.lock().unwrap_or_else(|e| e.into_inner());
+    if !is_valid_host_and_origin(&headers, port) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if authenticate_session(&state, &headers, None).await.is_none() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "Device pairing required"})),
+        )
+            .into_response();
+    }
+    let db = state.db.clone();
+    let behavior = tokio::task::spawn_blocking(move || db.get_setting("companion_pc_behavior"))
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
+    let open_on_pc = behavior.as_deref() != Some("companion_only");
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({"openOnPc": open_on_pc})),
+    )
+        .into_response()
+}
+
+/// The PC app owns its settings: it saves the choice and broadcasts it back to every phone.
+async fn api_set_pc_display(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    Json(body): Json<PcDisplayBody>,
+) -> impl IntoResponse {
+    let port = *state.runtime.port.lock().unwrap_or_else(|e| e.into_inner());
+    if !is_valid_host_and_origin(&headers, port) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if authenticate_session(&state, &headers, None).await.is_none() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({"error": "Device pairing required"})),
+        )
+            .into_response();
+    }
+    let _ = state
+        .app
+        .emit("companion-pc-display-request", body.open_on_pc);
+    (
+        StatusCode::ACCEPTED,
+        Json(serde_json::json!({"openOnPc": body.open_on_pc})),
+    )
+        .into_response()
 }
 
 async fn api_get_attachment(

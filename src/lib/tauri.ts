@@ -59,7 +59,7 @@ export const tauriApi = {
   getRuntimeInfo: (): Promise<AppRuntimeInfo> =>
     isTauriRuntime()
       ? invoke('get_app_runtime_info')
-      : Promise.resolve({ isPortable: false, dataDir: 'browser-preview', version: '1.1.2' }),
+      : Promise.resolve({ isPortable: false, dataDir: 'browser-preview', version: '1.1.3' }),
 
   // Window control
   showMainPanel: (stealFocus?: boolean) =>
@@ -90,6 +90,8 @@ export const tauriApi = {
     isTauriRuntime() ? invoke<void>('set_panel_dock_position', { dock }) : Promise.resolve(),
   startResizeWindow: (direction: 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw') =>
     isTauriRuntime() ? invoke<void>('start_resize_window', { direction }) : Promise.resolve(),
+  startMoveWindow: () =>
+    isTauriRuntime() ? invoke<void>('start_resize_window', { direction: 'move' }) : Promise.resolve(),
   openImageViewer: (params: {
     src: string;
     title?: string;

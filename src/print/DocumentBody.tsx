@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
+import { katexOptions } from '@shared/mathConfig';
+import { normalizeMath } from '@shared/mathMarkdown';
 import { sanitizeSvg, svgToDataUrl } from '@shared/diagramUtils';
 import 'katex/dist/katex.min.css';
 import './document.css';
@@ -101,9 +103,9 @@ const components: Components = {
 export const DocumentBody: React.FC<{ markdown: string }> = ({ markdown }) => (
   <ReactMarkdown
     remarkPlugins={[remarkGfm, remarkMath]}
-    rehypePlugins={[rehypeKatex, rehypeHighlight]}
+    rehypePlugins={[[rehypeKatex, katexOptions], rehypeHighlight]}
     components={components}
   >
-    {markdown}
+    {normalizeMath(markdown)}
   </ReactMarkdown>
 );

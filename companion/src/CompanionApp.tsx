@@ -12,10 +12,12 @@ import {
   Lock,
   Menu,
   MessageSquare,
+  Monitor,
   Play,
   RotateCw,
   Search,
   Sparkles,
+  Square,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -28,6 +30,8 @@ import type {
 import { applyDocumentLanguage } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
 import { usePenScroll } from '@shared/usePenScroll';
+import { saveImageDataUrl } from '@shared/imageActions';
+import { useAppStore } from '@/store/useAppStore';
 import { ImageLightbox } from '@/components/ImageLightbox';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 
@@ -69,6 +73,8 @@ export const CompanionApp: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('studylens_companion_lang', lang);
     applyDocumentLanguage(lang);
+    // Shared chat components (code blocks, diagrams, lightbox) read the language from the store
+    useAppStore.setState((s) => ({ settings: { ...s.settings, language: lang, theme: 'dark' } }));
   }, [lang]);
   const [sessionToken, setSessionToken] = useState<string>(() => {
     return localStorage.getItem('sunsync_companion_session') || '';
@@ -97,9 +103,16 @@ export const CompanionApp: React.FC = () => {
   const [messages, setMessages] = useState<MessageRecord[]>([]);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  // Diagrams inside answers open the zoom view through the shared store
+  const diagramSrc = useAppStore((s) => s.lightboxImage);
+  const setDiagramSrc = useAppStore((s) => s.setLightboxImage);
 
   const [followUp, setFollowUp] = useState('');
-  const [sendingFollowUp, setSendingFollowUp] = useState(false);
+  /** True from tapping send until the PC starts (or refuses) to answer. */
+  const [awaitingAnswer, setAwaitingAnswer] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [openOnPc, setOpenOnPc] = useState<boolean | null>(null);
+  const busy = awaitingAnswer || Boolean(streamingMsgId);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [fontSize, setFontSize] = useState<number>(() => {
@@ -140,6 +153,41 @@ export const CompanionApp: React.FC = () => {
   const authHeaders = useCallback((): Record<string, string> => {
     return sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {};
   }, [sessionToken]);
+
+  // Never leave the send button stuck on "stop" if the PC does not react
+  useEffect(() => {
+    if (!awaitingAnswer) return;
+    const timer = window.setTimeout(() => {
+      setAwaitingAnswer(false);
+      setSendError(isHe ? 'המחשב לא הגיב. נסה שוב.' : 'The PC did not respond. Try again.');
+    }, 20_000);
+    return () => window.clearTimeout(timer);
+  }, [awaitingAnswer, isHe]);
+
+  const fetchPcDisplay = useCallback(async () => {
+    try {
+      const res = await fetch('/api/pc-display', { headers: authHeaders() });
+      if (res.ok) setOpenOnPc(((await res.json()) as { openOnPc: boolean }).openOnPc);
+    } catch {
+      // offline: the switch stays disabled
+    }
+  }, [authHeaders]);
+
+  const togglePcDisplay = async () => {
+    if (openOnPc === null || !connected) return;
+    const next = !openOnPc;
+    setOpenOnPc(next);
+    try {
+      const res = await fetch('/api/pc-display', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify({ openOnPc: next }),
+      });
+      if (!res.ok) setOpenOnPc(!next);
+    } catch {
+      setOpenOnPc(!next);
+    }
+  };
 
   // Exchange single-use QR ?pair=<code> (or legacy ?pin=) via POST /api/pair and immediately wipe URL query params
   useEffect(() => {
@@ -415,6 +463,9 @@ export const CompanionApp: React.FC = () => {
       ws.onopen = () => {
         setConnected(true);
         setPcUnreachable(false);
+        // Anything that ended while offline is over; a live answer re-marks itself on its next token
+        setStreamingMsgId(null);
+        void fetchPcDisplay();
         fetchConversations().catch(() => {});
         if (activeIdRef.current) {
           fetchMessages(activeIdRef.current).catch(() => {});
@@ -458,6 +509,8 @@ export const CompanionApp: React.FC = () => {
               if (targetConv && targetConv !== activeIdRef.current) {
                 setActiveId(targetConv);
               }
+              setAwaitingAnswer(false);
+              setSendError(null);
               if (evt.message_id) {
                 setStreamingMsgId(evt.message_id);
                 // Clear existing text when regenerating an assistant message
@@ -469,6 +522,7 @@ export const CompanionApp: React.FC = () => {
             }
 
             case 'stream_delta': {
+              if (evt.message_id && !streamingMsgIdRef.current) setStreamingMsgId(evt.message_id);
               if (
                 evt.conversation_id === activeIdRef.current &&
                 evt.message_id &&
@@ -484,7 +538,13 @@ export const CompanionApp: React.FC = () => {
             }
 
             case 'stream_end': {
-              setStreamingMsgId(null);
+              // A late end of a replaced answer must not hide the one now being written
+              setStreamingMsgId((live) => (!evt.message_id || live === evt.message_id ? null : live));
+              if (!evt.message_id) {
+                setAwaitingAnswer(false);
+                setSendError(evt.error || null);
+                break;
+              }
               if (
                 evt.conversation_id === activeIdRef.current &&
                 evt.message_id &&
@@ -499,6 +559,10 @@ export const CompanionApp: React.FC = () => {
               fetchConversations().catch(() => {});
               break;
             }
+
+            case 'settings_sync':
+              setOpenOnPc(evt.open_pc_when_companion_active !== 'companion_only');
+              break;
           }
         } catch {
           // ignore malformed WS frames
@@ -508,6 +572,8 @@ export const CompanionApp: React.FC = () => {
       ws.onclose = () => {
         setConnected(false);
         setPcUnreachable(true);
+        setAwaitingAnswer(false);
+        setStreamingMsgId(null);
         if (!closedByUnmount) {
           reconnectTimer = window.setTimeout(connect, 2200);
         }
@@ -525,7 +591,7 @@ export const CompanionApp: React.FC = () => {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [fetchConversations, fetchMessages, sessionToken, pinRequired, pairingInProgress, wsReconnectNonce]);
+  }, [fetchConversations, fetchMessages, fetchPcDisplay, sessionToken, pinRequired, pairingInProgress, wsReconnectNonce]);
 
   const groupedConversations = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -589,21 +655,37 @@ export const CompanionApp: React.FC = () => {
     }
   };
 
-  const handleSendFollowUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeId || !followUp.trim() || sendingFollowUp) return;
-    const text = followUp.trim();
-    setFollowUp('');
-    setSendingFollowUp(true);
+  /** Sends a request to the PC and shows the red "stop" state right away. */
+  const askPc = async (path: string, body: object): Promise<boolean> => {
+    if (!activeId || busy || !connected) return false;
+    setAwaitingAnswer(true);
+    setSendError(null);
     try {
-      await fetch(`/api/conversations/${encodeURIComponent(activeId)}/followup`, {
+      const res = await fetch(`/api/conversations/${encodeURIComponent(activeId)}/${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ prompt: text }),
+        body: JSON.stringify(body),
       });
-    } finally {
-      setSendingFollowUp(false);
+      if (res.ok) return true;
+      setSendError(
+        res.status === 429
+          ? isHe ? 'יותר מדי בקשות בדקה. נסה שוב עוד רגע.' : 'Too many requests. Try again in a moment.'
+          : isHe ? 'השליחה נכשלה. נסה שוב.' : 'Could not send. Try again.'
+      );
+    } catch {
+      setSendError(isHe ? 'אין חיבור למחשב.' : 'No connection to the PC.');
     }
+    setAwaitingAnswer(false);
+    return false;
+  };
+
+  const handleSendFollowUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = followUp.trim();
+    if (!text || busy) return;
+    setFollowUp('');
+    // Give the question back if it never reached the PC
+    if (!(await askPc('followup', { prompt: text }))) setFollowUp((typed) => typed || text);
   };
 
   const handleCopyMessage = (msgId: string, content: string) => {
@@ -615,17 +697,11 @@ export const CompanionApp: React.FC = () => {
     });
   };
 
-  const handleRegenerateMessage = async (msgId: string) => {
-    if (!activeId || !connected || streamingMsgId) return;
-    await fetch(`/api/conversations/${encodeURIComponent(activeId)}/regenerate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders() },
-      body: JSON.stringify({ messageId: msgId }),
-    });
-  };
+  const handleRegenerateMessage = (msgId: string) => askPc('regenerate', { messageId: msgId });
 
   const handleStopStreaming = async () => {
-    if (!connected || !streamingMsgId) return;
+    if (!connected || !busy) return;
+    setAwaitingAnswer(false);
     await fetch('/api/stop', {
       method: 'POST',
       headers: { ...authHeaders() },
@@ -803,6 +879,36 @@ export const CompanionApp: React.FC = () => {
           }}
           className="border-t border-white/[0.08] px-3 pt-3"
         >
+          <button
+            type="button"
+            role="switch"
+            aria-checked={openOnPc ?? false}
+            disabled={openOnPc === null || !connected}
+            onClick={togglePcDisplay}
+            className="mb-3 flex w-full items-center gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2.5 text-start transition hover:bg-white/[0.07] disabled:opacity-45"
+          >
+            <Monitor className={`h-4 w-4 shrink-0 ${openOnPc ? 'text-indigo-400' : 'text-slate-500'}`} />
+            <span className="min-w-0 flex-1">
+              <span className="block text-xs font-medium text-slate-200">
+                {isHe ? 'פתח צ׳אט גם במחשב' : 'Also open the chat on the PC'}
+              </span>
+              <span className="block text-[10.5px] text-slate-400">
+                {openOnPc === false
+                  ? isHe ? 'תשובות מופיעות רק כאן' : 'Answers appear only here'
+                  : isHe ? 'תשובות מופיעות כאן ובמחשב' : 'Answers appear here and on the PC'}
+              </span>
+            </span>
+            <span
+              dir="ltr"
+              className={`relative h-5 w-9 shrink-0 rounded-full transition ${openOnPc ? 'bg-indigo-500' : 'bg-white/15'}`}
+            >
+              <span
+                className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                  openOnPc ? 'translate-x-4' : ''
+                }`}
+              />
+            </span>
+          </button>
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
             <span>{isHe ? 'ערכת עיצוב' : 'UI Style'}</span>
             <div className="flex rounded-lg bg-white/5 p-0.5">
@@ -1088,7 +1194,7 @@ export const CompanionApp: React.FC = () => {
                       }
                     >
                       {msg.content ? (
-                        <MarkdownRenderer content={msg.content} />
+                        <MarkdownRenderer content={msg.content} streaming={isLive} />
                       ) : isLive ? (
                         <div className="flex items-center gap-2 py-1 text-xs text-slate-400">
                           <span className="inline-flex gap-1">
@@ -1151,7 +1257,7 @@ export const CompanionApp: React.FC = () => {
                         {!isUser && (
                           <button
                             type="button"
-                            disabled={!connected || Boolean(streamingMsgId)}
+                            disabled={!connected || busy}
                             onClick={() => handleRegenerateMessage(msg.id)}
                             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-slate-300 transition hover:border-indigo-400/40 hover:bg-white/[0.09] hover:text-white disabled:opacity-40"
                           >
@@ -1163,18 +1269,12 @@ export const CompanionApp: React.FC = () => {
                         {!isUser && messages[messages.length - 1]?.id === msg.id && (
                           <button
                             type="button"
-                            disabled={!connected || Boolean(streamingMsgId) || sendingFollowUp}
+                            disabled={!connected || busy}
                             onClick={() => {
-                              if (!activeId) return;
                               const prompt = isHe
                                 ? 'המשך בדיוק מהנקודה שבה הפסקת, בלי לחזור על מה שכבר כתבת.'
                                 : 'Continue right from where you stopped, without repeating what you already wrote.';
-                              setSendingFollowUp(true);
-                              fetch(`/api/conversations/${encodeURIComponent(activeId)}/followup`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', ...authHeaders() },
-                                body: JSON.stringify({ prompt }),
-                              }).finally(() => setSendingFollowUp(false));
+                              void askPc('followup', { prompt });
                             }}
                             className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-400/30 bg-indigo-500/12 px-2 py-1 text-indigo-300 transition hover:border-indigo-400/50 hover:bg-indigo-500/20 hover:text-white disabled:opacity-40"
                           >
@@ -1219,6 +1319,11 @@ export const CompanionApp: React.FC = () => {
             }}
             className="shrink-0 border-t border-white/[0.08] bg-[#131828]/95 px-3 pt-2 backdrop-blur-xl"
           >
+            {sendError && (
+              <div role="alert" dir="auto" className="mx-auto mb-1.5 max-w-3xl px-1 text-[11px] text-amber-300">
+                {sendError}
+              </div>
+            )}
             <div className="mx-auto flex max-w-3xl items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] p-1 shadow-inner focus-within:border-indigo-400/60 focus-within:ring-2 focus-within:ring-indigo-500/20">
               <input
                 type="text"
@@ -1232,19 +1337,44 @@ export const CompanionApp: React.FC = () => {
                 }
                 className="flex-1 bg-transparent px-2.5 py-1.5 text-sm text-white placeholder:text-slate-500 focus:outline-none"
               />
-              <button
-                type="submit"
-                disabled={!followUp.trim() || sendingFollowUp || !connected}
-                className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500 text-white transition hover:bg-indigo-600 disabled:opacity-40"
-              >
-                <ArrowUp className="h-4 w-4" />
-              </button>
+              {busy ? (
+                <button
+                  type="button"
+                  onClick={handleStopStreaming}
+                  disabled={!connected}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-500 text-white transition hover:bg-rose-600"
+                  title={isHe ? 'עצור' : 'Stop'}
+                  aria-label={isHe ? 'עצור' : 'Stop'}
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!followUp.trim() || !connected}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500 text-white transition hover:bg-indigo-600 disabled:opacity-40"
+                  title={isHe ? 'שלח' : 'Send'}
+                  aria-label={isHe ? 'שלח' : 'Send'}
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </button>
+              )}
             </div>
           </form>
         )}
       </main>
 
-      <ImageLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+      <ImageLightbox
+        src={lightboxSrc ?? diagramSrc}
+        onClose={() => {
+          setLightboxSrc(null);
+          setDiagramSrc(null);
+        }}
+        onDownload={(src) => {
+          const ext = src.startsWith('data:image/svg') ? 'svg' : src.startsWith('data:image/png') ? 'png' : 'jpg';
+          void saveImageDataUrl(src, `sunsync-${Date.now()}.${ext}`);
+        }}
+      />
     </div>
   );
 };

@@ -12,6 +12,8 @@ export type ProviderId =
   | 'gemini_cli';
 
 export type CompanionPcBehavior = 'both' | 'companion_only' | 'ask';
+/** Resolution of captures sent to the AI (see CaptureQuality in capture.rs). */
+export type CaptureQuality = 'economy' | 'balanced' | 'high' | 'original';
 export type PanelDockPosition = 'left' | 'center' | 'right';
 export type AppLanguage = 'he' | 'en';
 export type ChatFontFamily = 'system' | 'segoe' | 'heebo' | 'arial' | 'mono';
@@ -226,6 +228,7 @@ export interface AppSettings {
   autoCheckUpdates: boolean;
   smartTopicRouting: boolean;
   freezeScreenOnCapture: boolean;
+  captureQuality: CaptureQuality;
   /** 'menu' shows the cursor-anchored quick menu; any quickAction id auto-runs that action on pen/mouse release */
   defaultCaptureAction: string;
   systemPrompt: string;
@@ -343,6 +346,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   smartTopicRouting: true,
   freezeScreenOnCapture: true,
+  captureQuality: 'balanced',
   defaultCaptureAction: 'menu',
   systemPrompt: DEFAULT_SYSTEM_PROMPT_HE,
   quickActions: DEFAULT_QUICK_ACTIONS,
@@ -371,4 +375,5 @@ export interface CompanionWsMessage {
   delta?: string;
   content?: string;
   error?: string | null;
+  open_pc_when_companion_active?: CompanionPcBehavior;
 }

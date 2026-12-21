@@ -3,7 +3,7 @@ import { Check, Code2, Copy, Download, Eye, Image as ImageIcon, Maximize2, Pictu
 import { copyTextToClipboard } from '@shared/clipboard';
 import { sanitizeSvg, svgToDataUrl } from '@shared/diagramUtils';
 import { copyImageDataUrlToClipboard, saveImageDataUrl } from '@shared/imageActions';
-import { tauriApi } from '@/lib/tauri';
+import { isTauriRuntime, tauriApi } from '@/lib/tauri';
 import { useAppStore } from '@/store/useAppStore';
 
 let mermaidPromise: Promise<typeof import('mermaid')> | null = null;
@@ -19,6 +19,8 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = ({ kind, code }) => {
   const theme = useAppStore((s) => s.settings.theme);
   const panelDock = useAppStore((s) => s.settings.panelDock);
   const setLightboxImage = useAppStore((s) => s.setLightboxImage);
+
+  const onPc = isTauriRuntime();
 
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -122,26 +124,31 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = ({ kind, code }) => {
         <div className="flex items-center gap-1">
           {renderedSvg && (
             <>
-              <button
-                type="button"
-                onClick={handlePopOut}
-                className="inline-flex items-center rounded-md px-1.5 py-0.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
-                title={isHe ? 'פתח בחלונית צפה ליד הצ׳אט' : 'Pop out beside chat'}
-              >
-                <PictureInPicture2 className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyImage}
-                className="inline-flex items-center rounded-md px-1.5 py-0.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
-                title={isHe ? 'העתק כתמונה (PNG)' : 'Copy as image (PNG)'}
-              >
-                {copiedImg ? (
-                  <Check className="h-3.5 w-3.5 text-emerald-400" />
-                ) : (
-                  <ImageIcon className="h-3.5 w-3.5" />
-                )}
-              </button>
+              {/* Floating windows and the image clipboard exist only in the PC app */}
+              {onPc && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handlePopOut}
+                    className="inline-flex items-center rounded-md px-1.5 py-0.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                    title={isHe ? 'פתח בחלונית צפה ליד הצ׳אט' : 'Pop out beside chat'}
+                  >
+                    <PictureInPicture2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyImage}
+                    className="inline-flex items-center rounded-md px-1.5 py-0.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                    title={isHe ? 'העתק כתמונה (PNG)' : 'Copy as image (PNG)'}
+                  >
+                    {copiedImg ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <ImageIcon className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={handleZoom}
@@ -154,7 +161,7 @@ export const DiagramBlock: React.FC<DiagramBlockProps> = ({ kind, code }) => {
                 type="button"
                 onClick={handleDownload}
                 className="inline-flex items-center rounded-md px-1.5 py-0.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
-                title={isHe ? 'הורד SVG' : 'Download SVG'}
+                title={onPc ? (isHe ? 'הורד SVG' : 'Download SVG') : isHe ? 'שמור למכשיר' : 'Save to device'}
               >
                 <Download className="h-3.5 w-3.5" />
               </button>

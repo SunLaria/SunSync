@@ -225,6 +225,16 @@ body,
   margin: 0.6em 0 !important;
 }
 
+/* A formula that is really broken shows its source quietly, never as an alarm */
+.katex-error {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.9em;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+
 /* Inline code */
 .studylens-prose :not(pre) > code {
   direction: ltr;

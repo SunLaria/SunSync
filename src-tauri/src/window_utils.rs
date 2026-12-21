@@ -1291,11 +1291,13 @@ pub fn start_native_resize(window: &WebviewWindow, direction: &str) -> Result<()
         use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
         use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetCursorPos, PostMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
+            GetCursorPos, PostMessageW, HTCAPTION, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
             HTTOP, HTTOPLEFT, HTTOPRIGHT, WM_NCLBUTTONDOWN,
         };
 
         let ht_code: u32 = match direction {
+            // Moves the window: pens cannot use the built-in mouse-only drag regions
+            "move" => HTCAPTION,
             "n" | "north" => HTTOP,
             "s" | "south" => HTBOTTOM,
             "e" | "east" => HTRIGHT,

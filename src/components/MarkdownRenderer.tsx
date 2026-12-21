@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -6,6 +6,8 @@ import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import { Check, Copy } from 'lucide-react';
 import { copyTextToClipboard } from '@shared/clipboard';
+import { katexOptions } from '@shared/mathConfig';
+import { normalizeMath } from '@shared/mathMarkdown';
 import { useAppStore } from '@/store/useAppStore';
 import { DiagramBlock } from './DiagramBlock';
 import { PdfCard } from './PdfCard';
@@ -146,15 +148,16 @@ const markdownComponents: Components = {
 
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(
   ({ content, streaming = false }) => {
+    const markdown = useMemo(() => normalizeMath(content, streaming), [content, streaming]);
     return (
       <StreamingContext.Provider value={streaming}>
         <div className="studylens-prose select-text">
           <ReactMarkdown
             remarkPlugins={[remarkGfm, remarkMath]}
-            rehypePlugins={[rehypeKatex, rehypeHighlight]}
+            rehypePlugins={[[rehypeKatex, katexOptions], rehypeHighlight]}
             components={markdownComponents}
           >
-            {content}
+            {markdown}
           </ReactMarkdown>
         </div>
       </StreamingContext.Provider>
