@@ -90,6 +90,11 @@ input[type='number'] {
   -moz-appearance: textfield;
 }
 
+/* The pen drags the window by its title bars; the browser must not take the gesture over */
+[data-tauri-drag-region] {
+  touch-action: none;
+}
+
 /* Prevents accidental blue text highlighting when scrolling the chat with a stylus/pen */
 .pen-no-select,
 .pen-no-select * {

@@ -235,6 +235,7 @@ pub fn run() {
                         let _ = commands::hide_main_panel(win_clone.app_handle().clone());
                     }
                     WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                        window_utils::undo_maximize(&win_clone);
                         if let Some(bounds) = window_utils::read_current_window_bounds(&win_clone) {
                             let mut guard = last_saved.lock().unwrap_or_else(|e| e.into_inner());
                             if *guard != Some(bounds) {
@@ -468,6 +469,9 @@ pub fn run() {
             commands::set_panel_dock_position,
             commands::reset_main_panel_bounds,
             commands::start_resize_window,
+            commands::begin_window_drag,
+            commands::move_window_with_cursor,
+            commands::move_window_to,
             commands::start_region_capture,
             commands::capture_full_virtual_screen,
             commands::complete_region_capture,

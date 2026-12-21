@@ -248,6 +248,43 @@ pub fn start_resize_window(app: AppHandle, direction: String) -> Result<(), Stri
     .map_err(|e| format!("Failed dispatching resize on main thread: {e}"))
 }
 
+#[derive(Serialize)]
+pub struct WindowDragStart {
+    window: (i32, i32),
+    /// Cursor position relative to the window's corner.
+    grab: (i32, i32),
+}
+
+/// Start of a title-bar drag of the calling window, in physical pixels.
+#[tauri::command]
+pub fn begin_window_drag(window: tauri::WebviewWindow) -> Result<WindowDragStart, String> {
+    let pos = window.outer_position().map_err(|e| e.to_string())?;
+    let cursor = window.cursor_position().map_err(|e| e.to_string())?;
+    Ok(WindowDragStart {
+        window: (pos.x, pos.y),
+        grab: (cursor.x as i32 - pos.x, cursor.y as i32 - pos.y),
+    })
+}
+
+/// Keeps the calling window under the mouse cursor while its title bar is dragged.
+#[tauri::command]
+pub fn move_window_with_cursor(
+    window: tauri::WebviewWindow,
+    grab_x: i32,
+    grab_y: i32,
+) -> Result<(), String> {
+    let cursor = window.cursor_position().map_err(|e| e.to_string())?;
+    move_window_to(window, cursor.x as i32 - grab_x, cursor.y as i32 - grab_y)
+}
+
+/// Moves the calling window while the pen drags its title bar.
+#[tauri::command]
+pub fn move_window_to(window: tauri::WebviewWindow, x: i32, y: i32) -> Result<(), String> {
+    window
+        .set_position(tauri::PhysicalPosition::new(x, y))
+        .map_err(|e| e.to_string())
+}
+
 // ============================================================================
 // Screen Capture Engine (Region Select + Full Virtual Screen)
 // ============================================================================

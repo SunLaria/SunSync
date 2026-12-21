@@ -51,8 +51,9 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
         setMenuOpen(false);
       }
     };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    // Not `mousedown`: dragging the window by the title bar cancels it
+    document.addEventListener('pointerdown', onDocClick);
+    return () => document.removeEventListener('pointerdown', onDocClick);
   }, []);
 
   const activeProviderModels = getEffectiveModels(settings.activeProvider, dynamicModels);
@@ -117,6 +118,7 @@ export const Header: React.FC<HeaderProps> = ({ onClosePanel }) => {
 
           {menuOpen && (
             <div
+              data-no-window-drag
               className={`absolute start-0 top-10 z-50 w-64 overflow-hidden rounded-2xl border border-black/15 p-1.5 shadow-[0_20px_50px_rgba(0,0,0,0.55)] dark:border-white/[0.16] animate-pop-in ${
                 settings.uiStyle === 'classic'
                   ? 'bg-[#f8fafc] dark:bg-[#161923]'

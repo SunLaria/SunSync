@@ -1017,10 +1017,22 @@ pub fn position_main_panel_dock(window: &WebviewWindow, dock: &str) -> Result<()
     Ok(())
 }
 
+/// Our floating windows have no "maximized" look or button: getting into that state (double tap on
+/// the title bar, dragging to the screen edge) left the chat zoomed with no way back.
+pub fn undo_maximize(window: &WebviewWindow) {
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+        crate::diagnostics::record("info", "window", "maximize undone");
+    }
+}
+
 /// Reads the current physical bounds of the main window when it is visible and not minimized
 /// (ignoring Windows' -32000 minimized sentinel coordinates).
 pub fn read_current_window_bounds(window: &WebviewWindow) -> Option<SavedWindowBounds> {
-    if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+    if !window.is_visible().unwrap_or(false)
+        || window.is_minimized().unwrap_or(false)
+        || window.is_maximized().unwrap_or(false)
+    {
         return None;
     }
     let pos = window.outer_position().ok()?;
@@ -1301,13 +1313,11 @@ pub fn start_native_resize(window: &WebviewWindow, direction: &str) -> Result<()
         use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
         use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetCursorPos, PostMessageW, HTCAPTION, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
+            GetCursorPos, PostMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
             HTTOP, HTTOPLEFT, HTTOPRIGHT, WM_NCLBUTTONDOWN,
         };
 
         let ht_code: u32 = match direction {
-            // Moves the window: pens cannot use the built-in mouse-only drag regions
-            "move" => HTCAPTION,
             "n" | "north" => HTTOP,
             "s" | "south" => HTBOTTOM,
             "e" | "east" => HTRIGHT,

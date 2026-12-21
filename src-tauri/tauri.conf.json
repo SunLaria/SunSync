@@ -22,6 +22,7 @@
         "minWidth": 360,
         "minHeight": 460,
         "resizable": true,
+        "maximizable": false,
         "decorations": false,
         "transparent": true,
         "shadow": false,

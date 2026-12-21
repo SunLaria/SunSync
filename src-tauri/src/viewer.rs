@@ -234,6 +234,7 @@ pub async fn open_image_viewer(
         .title(format!("SunSync Image Viewer {number}"))
         .inner_size(440.0, 360.0)
         .min_inner_size(240.0, 200.0)
+        .maximizable(false)
         .decorations(false)
         .transparent(true)
         .shadow(false)

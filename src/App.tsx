@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getDirection, STRINGS } from '@shared/i18n';
-import { usePenWindowDrag } from '@shared/usePenWindowDrag';
+import { useWindowDrag } from '@shared/useWindowDrag';
 import type { CompanionStatus, QuickActionCaptureEvent } from '@shared/types';
 import { tauriApi } from '@/lib/tauri';
 import { useAppStore } from '@/store/useAppStore';
@@ -296,7 +296,7 @@ export const App: React.FC = () => {
     triggerAnimatedClose,
   ]);
 
-  usePenWindowDrag(tauriApi.startMoveWindow);
+  useWindowDrag();
 
   const beginResize =
     (dir: 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw') =>
