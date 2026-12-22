@@ -151,10 +151,12 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
           if (g && !g.dragging) {
             gestureRef.current = null;
             setPenSelectMode(true);
-            // Mark the word under the pen; dragging on extends it
+            // Entering the mode starts clean: any earlier selection goes, and the held word is not
+            // marked. Moving the pen on selects from that word, so there is nothing to undo first.
+            setCopyBubble(null);
+            window.getSelection()?.removeAllRanges();
             const anchor = wordAt(caretFromPoint(box, clientX, clientY));
             selectDragRef.current = { pointerId, anchor };
-            if (anchor) extendSelection(anchor, { node: anchor.node, offset: anchor.end });
             capture(box, pointerId);
           }
         }, LONG_PRESS_SELECT_MS);
@@ -176,6 +178,7 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
       const caret = caretFromPoint(box, e.clientX, e.clientY);
       if (!caret) return;
       drag.anchor ??= { node: caret.node, start: caret.offset, end: caret.offset };
+      if (drag.anchor.start === drag.anchor.end && drag.anchor.node === caret.node && drag.anchor.start === caret.offset) return;
       extendSelection(drag.anchor, caret);
       return;
     }

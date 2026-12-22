@@ -25,6 +25,7 @@ All notable changes to **SunSync** are documented in this file.
 - Scrolling up in a long chat could jump (the page length was guessed for messages not shown yet) and the "latest" button could stop far above the last message, on the phone and on the PC. Messages are now measured as they are built, and the button always ends on the last message.
 - Scrolling up fast in the phone companion no longer stops at the top of the built messages: close to it, older messages are built without waiting for the scrolling to stop.
 - Very long answers with many formulas no longer stall while they are written: converting the formulas copied the whole message once per formula.
+- Holding the pen to start selecting no longer marks the held word or keeps an earlier selection: the mode starts clean and the selection begins when the pen moves, so there is no need to lift the pen to clear it first.
 - Holding the pen on text marked a single word and could not be extended. The same press now goes on into a drag that selects any amount of text and formulas.
 
 ### Changed
