@@ -48,9 +48,12 @@ function isInlineMath(body: string, next: string): boolean {
 function convertText(text: string, before: string, streaming: boolean): string {
   let out = '';
 
+  // The line being written, found without joining everything written so far on each formula:
+  // copying a long message once per formula made big answers take quadratic time
   const currentLine = () => {
-    const all = before + out;
-    return all.slice(all.lastIndexOf('\n') + 1);
+    const nl = out.lastIndexOf('\n');
+    if (nl >= 0) return out.slice(nl + 1);
+    return before.slice(before.lastIndexOf('\n') + 1) + out;
   };
 
   const inline = (body: string) => `$${body.trim()}$`;
