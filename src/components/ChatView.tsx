@@ -1,3 +1,4 @@
+import { scrollToBottomExact } from '@shared/scrollToBottom';
 import { formatAccelerator, isMac } from '@shared/platform';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -238,7 +239,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
     const el = scrollRef.current;
     if (!el) return;
     setShowScrollBottom(false);
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    if (smooth) scrollToBottomExact(el);
+    else el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
   };
 
   // Never auto-drag the viewport down while an AI answer is streaming!

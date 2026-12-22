@@ -25,6 +25,7 @@ export const CompanionSecurityCard: React.FC<CompanionSecurityCardProps> = ({
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedBackup, setCopiedBackup] = useState(false);
   const [sessions, setSessions] = useState<CompanionSessionRecord[]>([]);
 
   const loadSessions = useCallback(async () => {
@@ -177,9 +178,23 @@ export const CompanionSecurityCard: React.FC<CompanionSecurityCardProps> = ({
                     <summary className="cursor-pointer">
                       {isHe ? 'לא נפתח? כתובת חלופית' : "Doesn't open? Backup address"}
                     </summary>
-                    <code dir="ltr" className="mt-1 block font-mono text-[11px] text-accent">
-                      {companionStatus.url}
-                    </code>
+                    <div className="mt-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-black/10 bg-surface-elevated px-2.5 py-1.5 text-start dark:border-white/10">
+                      <code dir="ltr" className="truncate font-mono text-[11px] text-accent">
+                        {companionStatus.url}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void copyTextToClipboard(companionStatus.url);
+                          setCopiedBackup(true);
+                          setTimeout(() => setCopiedBackup(false), 1800);
+                        }}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent-soft px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent hover:text-white"
+                      >
+                        {copiedBackup ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedBackup ? copiedLabel : copyLabel}</span>
+                      </button>
+                    </div>
                   </details>
                 </>
               )}

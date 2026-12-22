@@ -9,7 +9,7 @@
  */
 
 /** Messages built when a conversation opens. */
-export const INITIAL_MESSAGES = 24;
+export const INITIAL_MESSAGES = 12;
 /** Older messages added at once when the reader gets close to the top. */
 export const EARLIER_STEP = 20;
 /** Older messages built per piece in the background while the app is idle (about a tenth of a second). */

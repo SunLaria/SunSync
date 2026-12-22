@@ -11,6 +11,24 @@ import {
   startAfterLoad,
 } from './messageWindow';
 
+/**
+ * Messages that are off screen are skipped by the browser (content-visibility) and counted at a
+ * guessed height until they are first shown, so the page's length was wrong by thousands of pixels:
+ * the view jumped when scrolling up, and "go to the latest" stopped short. Every newly built
+ * message is therefore laid out once, right away, and its real height is kept as that guess.
+ */
+function sizeNewMessages(box: HTMLElement) {
+  const nodes = Array.from(box.querySelectorAll<HTMLElement>('[data-msg-id]:not([data-sized])'));
+  if (nodes.length === 0) return;
+  for (const n of nodes) n.style.contentVisibility = 'visible';
+  const heights = nodes.map((n) => n.offsetHeight); // one layout for all of them
+  nodes.forEach((n, i) => {
+    if (heights[i] > 0) n.style.containIntrinsicSize = `auto ${heights[i]}px`;
+    n.style.contentVisibility = '';
+    n.dataset.sized = '1';
+  });
+}
+
 interface Options {
   /** The scrolling box that holds the messages. Every message element needs a `data-msg-id`. */
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -92,6 +110,7 @@ export function useMessageWindow({ scrollRef, convId, total, paused }: Options) 
     anchorRef.current = null;
     const piece = pieceRef.current;
     pieceRef.current = null;
+    sizeNewMessages(el);
     if (piece) stepRef.current = nextBackgroundStep(performance.now() - piece.at, piece.added);
     if (anchor) {
       // The reader may have kept scrolling while the older messages were being built, so the view

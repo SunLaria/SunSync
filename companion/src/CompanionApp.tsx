@@ -29,6 +29,7 @@ import type {
 } from '@shared/types';
 import { applyDocumentLanguage } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
+import { scrollToBottomExact } from '@shared/scrollToBottom';
 import { usePenScroll } from '@shared/usePenScroll';
 import { useMessageWindow } from '@shared/useMessageWindow';
 import { PenCopyBubble } from '@/components/PenCopyBubble';
@@ -368,7 +369,7 @@ export const CompanionApp: React.FC = () => {
     const el = scrollRef.current;
     if (!el) return;
     setShowScrollBottom(false);
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    scrollToBottomExact(el);
   };
 
   // Keep the start of the new answer in view — never yank the phone screen to the bottom while streaming!
