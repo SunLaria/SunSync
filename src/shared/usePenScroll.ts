@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type React from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { caretFromPoint, extendSelection, wordAt, type TextRange } from './penSelection';
 
 /** Where the copy bubble goes, in viewport pixels. */
@@ -22,6 +23,15 @@ const DRAG_THRESHOLD_PX = 6;
 const LONG_PRESS_SELECT_MS = 480;
 /** Dragging this close to the top / bottom edge scrolls while selecting. */
 const EDGE_SCROLL_PX = 28;
+
+/** One line in the diagnostics log: why a pen hold did not turn into text selection. */
+function reportPen(summary: string) {
+  try {
+    void invoke('log_window_drag', { summary: `pen: ${summary}` }).catch(() => {});
+  } catch {
+    // not running inside the app
+  }
+}
 
 function capture(el: Element, pointerId: number) {
   try {
@@ -67,6 +77,8 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
   const momentumRafRef = useRef<number | null>(null);
   /** True from a pen press until it lifts: the browser must not drag the text under it away. */
   const penDownRef = useRef(false);
+  /** When and where the current pen press began, to explain a hold that did not select. */
+  const holdRef = useRef<{ at: number; x: number; y: number; far: number; menu: boolean } | null>(null);
 
   const clearTimers = useCallback(() => {
     if (longPressTimerRef.current !== null) {
@@ -89,8 +101,15 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
     const noDrag = (e: Event) => {
       if (penDownRef.current && e.cancelable) e.preventDefault();
     };
+    const noteMenu = () => {
+      if (holdRef.current) holdRef.current.menu = true;
+    };
     el.addEventListener('dragstart', noDrag);
-    return () => el.removeEventListener('dragstart', noDrag);
+    el.addEventListener('contextmenu', noteMenu);
+    return () => {
+      el.removeEventListener('dragstart', noDrag);
+      el.removeEventListener('contextmenu', noteMenu);
+    };
   }, [scrollRef]);
 
   // The browser must not scroll, pick a word or open a menu while the pen is selecting.
@@ -124,6 +143,7 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.pointerType !== 'pen') return;
       penDownRef.current = true;
+      holdRef.current = { at: performance.now(), x: e.clientX, y: e.clientY, far: 0, menu: false };
 
       // Allow normal clicks on interactive controls unless user starts dragging
       const target = e.target as HTMLElement | null;
@@ -182,6 +202,8 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
 
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'pen') return;
+    const hold = holdRef.current;
+    if (hold) hold.far = Math.max(hold.far, Math.round(Math.hypot(e.clientX - hold.x, e.clientY - hold.y)));
     const drag = selectDragRef.current;
     if (drag) {
       if (drag.pointerId !== e.pointerId || !(e.buttons & 1)) return;
@@ -236,6 +258,17 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.pointerType !== 'pen') return;
       penDownRef.current = false;
+      const hold = holdRef.current;
+      holdRef.current = null;
+      if (hold && !selectDragRef.current) {
+        const held = Math.round(performance.now() - hold.at);
+        // a hold that was long enough to start selecting but did not
+        if (held >= 300 && held < 5000 && hold.far < 40) {
+          reportPen(
+            `hold of ${held} ms did not start selecting: ended by ${e.type}, pen moved up to ${hold.far} px${hold.menu ? ', context menu opened' : ''}${penSelectModeRef.current ? ', mode was already on' : ''}`
+          );
+        }
+      }
       if (longPressTimerRef.current !== null) {
         window.clearTimeout(longPressTimerRef.current);
         longPressTimerRef.current = null;
