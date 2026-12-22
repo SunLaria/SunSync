@@ -1,5 +1,5 @@
 import { formatAccelerator, isMac } from '@shared/platform';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -25,6 +25,13 @@ import { STRINGS } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
 import { copyImageDataUrlToClipboard, saveImageDataUrl } from '@shared/imageActions';
 import { usePenScroll } from '@shared/usePenScroll';
+import {
+  BACKGROUND_STEP,
+  earlierStart,
+  initialStart,
+  needsEarlier,
+  needsMoreToFill,
+} from '@shared/messageWindow';
 import { PenCopyBubble } from './PenCopyBubble';
 import type { ThinkingLevel } from '@shared/types';
 import { tauriApi } from '@/lib/tauri';
@@ -170,6 +177,17 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
   const pendingRoutingAlignRef = useRef(false);
   const userTouchedScrollRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // A long conversation builds only its latest messages at first (see messageWindow.ts)
+  const [messageWindow, setMessageWindow] = useState({
+    convId: activeConversationId,
+    start: initialStart(messages.length),
+  });
+  const windowStart = Math.min(
+    messageWindow.convId === activeConversationId ? messageWindow.start : initialStart(messages.length),
+    messages.length
+  );
+  const revealAnchorRef = useRef<{ id: string; offset: number } | null>(null);
+  const lastScrollAtRef = useRef(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers, copyBubble, hideCopyBubble } =
@@ -216,10 +234,77 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
     setShowScrollBottom(distanceFromBottom > 90 && el.scrollHeight > el.clientHeight + 120);
   };
 
+  /** Builds one more step of older messages without moving what the reader is looking at. */
+  const revealEarlier = (step?: number): boolean => {
+    const el = scrollRef.current;
+    if (!el || windowStart <= 0 || revealAnchorRef.current) return false;
+    const first = el.querySelector<HTMLElement>('[data-msg-id]');
+    if (!first?.dataset.msgId) return false;
+    revealAnchorRef.current = { id: first.dataset.msgId, offset: first.offsetTop - el.scrollTop };
+    setMessageWindow({ convId: activeConversationId, start: earlierStart(windowStart, step) });
+    return true;
+  };
+
   const handleScroll = () => {
+    lastScrollAtRef.current = performance.now();
     onUserActivity();
     updateScrollBottomPill();
+    const el = scrollRef.current;
+    if (el && needsEarlier(windowStart, el.scrollTop, el.clientHeight, el.scrollHeight)) revealEarlier();
   };
+
+  // Another conversation was opened: remember where its window starts, so messages that arrive at
+  // the end do not move it
+  useLayoutEffect(() => {
+    if (messageWindow.convId !== activeConversationId) {
+      setMessageWindow({ convId: activeConversationId, start: windowStart });
+    }
+  }, [activeConversationId, messageWindow.convId, windowStart]);
+
+  // The older messages are built a few at a time while the app is idle, so scrolling up does not
+  // reach a part that is not built yet. It waits while the reader scrolls or an answer is written.
+  useEffect(() => {
+    if (windowStart <= 0 || isStreaming) return;
+    let timer = 0;
+    let idle = 0;
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        const run = () => {
+          const scrolledRecently = performance.now() - lastScrollAtRef.current < 300;
+          // A built piece changes windowStart, which schedules the next one; when nothing was
+          // built (scrolling, or the last piece is still being placed) try again shortly
+          if (scrolledRecently || !revealEarlier(BACKGROUND_STEP)) schedule();
+        };
+        if ('requestIdleCallback' in window) idle = window.requestIdleCallback(run, { timeout: 1500 });
+        else run();
+      }, 180);
+    };
+    schedule();
+    return () => {
+      window.clearTimeout(timer);
+      if (idle && 'cancelIdleCallback' in window) window.cancelIdleCallback(idle);
+    };
+    // Every change of windowStart (a piece was built) schedules the next piece
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [windowStart, activeConversationId, isStreaming]);
+
+  // After older messages were built above, put the first message the reader saw back where it was;
+  // and keep adding while what is built does not fill the screen
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const anchor = revealAnchorRef.current;
+    revealAnchorRef.current = null;
+    if (anchor) {
+      const node = el.querySelector<HTMLElement>(`[data-msg-id="${anchor.id}"]`);
+      if (node) {
+        const drift = node.offsetTop - el.scrollTop - anchor.offset;
+        if (Math.abs(drift) > 0.5) el.scrollTop += drift;
+      }
+    }
+    if (needsMoreToFill(windowStart, el.clientHeight, el.scrollHeight)) revealEarlier();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [windowStart, messages.length]);
 
   const scrollToBottom = (smooth = true) => {
     const el = scrollRef.current;
@@ -851,7 +936,17 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
             </p>
           </div>
         ) : (
-          messages.map((msg) => {
+          <>
+            {windowStart > 0 && (
+              <button
+                type="button"
+                onClick={() => revealEarlier()}
+                className="mx-auto block rounded-full border border-black/10 px-3 py-1 text-[11px] text-ink-muted transition hover:bg-black/[0.04] dark:border-white/12 dark:hover:bg-white/[0.06]"
+              >
+                {isHe ? `הודעות קודמות (${windowStart})` : `Earlier messages (${windowStart})`}
+              </button>
+            )}
+            {messages.slice(windowStart).map((msg) => {
             const isUser = msg.role === 'user';
             const isThisStreaming = isStreaming && msg.id === streamingMessageId;
             const isCopied = copiedMsgId === msg.id;
@@ -863,8 +958,10 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
             return (
               <div
                 key={msg.id}
+                data-msg-id={msg.id}
                 data-msg-role={msg.role}
-                className={`group flex flex-col ${isUser ? 'items-start' : 'items-end'}`}
+                // Messages off screen skip layout and painting until the reader gets near them
+                className={`group flex flex-col [content-visibility:auto] [contain-intrinsic-size:auto_420px] ${isUser ? 'items-start' : 'items-end'}`}
               >
                 {isUser ? (
                   <div className="max-w-[92%] space-y-2">
@@ -1200,7 +1297,8 @@ export const ChatView: React.FC<ChatViewProps> = ({ onUserActivity, onInputFocus
                 )}
               </div>
             );
-          })
+            })}
+          </>
         )}
 
         {/* Follow-up Quick Action Chips */}
