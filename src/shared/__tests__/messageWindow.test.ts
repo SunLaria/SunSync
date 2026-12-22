@@ -6,7 +6,10 @@ import {
   earlierStart,
   initialStart,
   needsEarlier,
+  MAX_BACKGROUND_STEP,
   needsMoreToFill,
+  nextBackgroundStep,
+  startAfterLoad,
 } from '../messageWindow';
 
 describe('messageWindow', () => {
@@ -60,6 +63,37 @@ describe('messageWindow', () => {
     expect(needsMoreToFill(100, 600, 1500)).toBe(false);
     expect(needsMoreToFill(0, 600, 100)).toBe(false);
     expect(needsMoreToFill(100, 0, 0)).toBe(false);
+  });
+
+  it('windows a conversation that arrives whole after it was opened empty', () => {
+    expect(startAfterLoad(0, 0, 204)).toBe(204 - INITIAL_MESSAGES);
+    expect(startAfterLoad(0, 3, 204)).toBe(204 - INITIAL_MESSAGES);
+  });
+
+  it('leaves a chat that grows message by message alone', () => {
+    expect(startAfterLoad(0, 29, 30)).toBe(0);
+    expect(startAfterLoad(0, 30, 32)).toBe(0);
+    expect(startAfterLoad(0, 0, 2)).toBe(0);
+  });
+
+  it('does not touch a conversation that is already windowed or is short', () => {
+    expect(startAfterLoad(180, 204, 260)).toBe(180);
+    expect(startAfterLoad(0, 0, INITIAL_MESSAGES)).toBe(0);
+    expect(startAfterLoad(0, 0, INITIAL_MESSAGES - 1)).toBe(0);
+  });
+
+  it('sizes the next background piece from how long the last one took', () => {
+    // fast: capped
+    expect(nextBackgroundStep(30, 6)).toBe(MAX_BACKGROUND_STEP);
+    // about 100 ms for 6 messages -> three messages hold the thread for about 60 ms
+    expect(nextBackgroundStep(100, 6)).toBe(3);
+    // very slow phone: one message at a time
+    expect(nextBackgroundStep(900, 6)).toBe(1);
+    expect(nextBackgroundStep(5000, 2)).toBe(1);
+  });
+
+  it('keeps the default piece when nothing was added', () => {
+    expect(nextBackgroundStep(100, 0)).toBe(BACKGROUND_STEP);
   });
 
   it('never asks when everything is already built or there is no room yet', () => {

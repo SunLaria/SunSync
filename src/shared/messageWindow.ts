@@ -25,6 +25,36 @@ export function earlierStart(start: number, step: number = EARLIER_STEP): number
   return Math.max(0, start - step);
 }
 
+/** Longest the main thread should be held by one piece of the background build. */
+export const TARGET_CHUNK_MS = 60;
+/** Most messages in one piece, however fast the device. */
+export const MAX_BACKGROUND_STEP = 10;
+
+/**
+ * Size of the next background piece from how long the last one took, so a slow phone builds a
+ * message or two at a time while a fast PC builds several.
+ */
+export function nextBackgroundStep(elapsedMs: number, added: number): number {
+  if (added <= 0) return BACKGROUND_STEP;
+  const perMessage = Math.max(1, elapsedMs) / added;
+  return Math.min(MAX_BACKGROUND_STEP, Math.max(1, Math.floor(TARGET_CHUNK_MS / perMessage)));
+}
+
+/** A jump of more than this many messages at once is a conversation being loaded, not a chat growing. */
+export const LOAD_JUMP = 8;
+
+/**
+ * The phone picks a conversation first and gets its messages from the PC a moment later, so the
+ * window was decided while the list was still empty. When the whole conversation then arrives in
+ * one go into a window that shows everything, start from its latest messages instead.
+ */
+export function startAfterLoad(start: number, previousTotal: number, total: number): number {
+  if (start === 0 && total - previousTotal > LOAD_JUMP && total > INITIAL_MESSAGES) {
+    return initialStart(total);
+  }
+  return start;
+}
+
 /** The built messages are too short to scroll through, so older ones are needed to fill the screen. */
 export function needsMoreToFill(start: number, clientHeight: number, scrollHeight: number): boolean {
   return start > 0 && clientHeight > 0 && scrollHeight < clientHeight * 2.5;

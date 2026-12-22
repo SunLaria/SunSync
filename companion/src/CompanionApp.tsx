@@ -30,6 +30,7 @@ import type {
 import { applyDocumentLanguage } from '@shared/i18n';
 import { copyTextToClipboard } from '@shared/clipboard';
 import { usePenScroll } from '@shared/usePenScroll';
+import { useMessageWindow } from '@shared/useMessageWindow';
 import { PenCopyBubble } from '@/components/PenCopyBubble';
 import { saveImageDataUrl } from '@shared/imageActions';
 import { useAppStore } from '@/store/useAppStore';
@@ -147,6 +148,17 @@ export const CompanionApp: React.FC = () => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { penSelectMode, penLockNoSelect, exitPenSelectMode, penHandlers, copyBubble, hideCopyBubble } =
     usePenScroll(scrollRef);
+  // A long conversation builds only its latest messages at first (see messageWindow.ts)
+  const {
+    start: windowStart,
+    revealEarlier,
+    onScroll: onWindowScroll,
+  } = useMessageWindow({
+    scrollRef,
+    convId: activeId,
+    total: messages.length,
+    paused: streamingMsgId !== null,
+  });
 
   activeIdRef.current = activeId;
   streamingMsgIdRef.current = streamingMsgId;
@@ -1074,7 +1086,10 @@ export const CompanionApp: React.FC = () => {
         {/* Messages OR Full-Screen Offline Screen */}
         <div
           ref={scrollRef}
-          onScroll={updateCompanionScrollBottom}
+          onScroll={() => {
+            updateCompanionScrollBottom();
+            onWindowScroll();
+          }}
           onWheel={() => {
             userTouchedScrollRef.current = true;
           }}
@@ -1121,14 +1136,26 @@ export const CompanionApp: React.FC = () => {
               </p>
             </div>
           ) : (
-            messages.map((msg) => {
+            <>
+              {windowStart > 0 && (
+                <button
+                  type="button"
+                  onClick={() => revealEarlier()}
+                  className="mx-auto block rounded-full border border-white/10 px-3 py-1 text-[11px] text-slate-400 transition hover:bg-white/5"
+                >
+                  {isHe ? `הודעות קודמות (${windowStart})` : `Earlier messages (${windowStart})`}
+                </button>
+              )}
+              {messages.slice(windowStart).map((msg) => {
               const isUser = msg.role === 'user';
               const isLive = msg.id === streamingMsgId;
               return (
                 <div
                   key={msg.id}
+                  data-msg-id={msg.id}
                   data-msg-role={msg.role}
-                  className={`mx-auto flex max-w-3xl flex-col ${
+                  // Messages off screen skip layout and painting until the reader gets near them
+                  className={`mx-auto flex max-w-3xl flex-col [content-visibility:auto] [contain-intrinsic-size:auto_420px] ${
                     isUser ? 'items-start' : 'items-end'
                   }`}
                 >
@@ -1298,7 +1325,8 @@ export const CompanionApp: React.FC = () => {
                   )}
                 </div>
               );
-            })
+              })}
+            </>
           )}
         </div>
 
