@@ -149,42 +149,43 @@ export const CompanionSecurityCard: React.FC<CompanionSecurityCardProps> = ({
           </div>
         )}
 
-        <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-black/10 bg-surface-elevated px-2.5 py-1.5 dark:border-white/10">
-          <code dir="ltr" className="truncate font-mono text-[11px] text-accent">
-            {companionStatus.url}
-          </code>
-          <button
-            type="button"
-            onClick={handleCopyUrl}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent-soft px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent hover:text-white"
-          >
-            {copiedUrl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-            <span>{copiedUrl ? copiedLabel : copyLabel}</span>
-          </button>
-        </div>
-
-        {companionStatus.localUrl && (
-          <div className="flex w-full flex-col gap-1">
-            <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-black/10 bg-surface-elevated px-2.5 py-1.5 dark:border-white/10">
-              <code dir="ltr" className="truncate font-mono text-[11px] text-accent">
-                {companionStatus.localUrl}
-              </code>
-              <button
-                type="button"
-                onClick={() => void copyTextToClipboard(companionStatus.localUrl || '')}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent-soft px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent hover:text-white"
-              >
-                <Copy className="h-3 w-3" />
-                <span>{copyLabel}</span>
-              </button>
+        {(() => {
+          const mainUrl = companionStatus.localUrl || companionStatus.url;
+          return (
+            <div className="flex w-full flex-col gap-1">
+              <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-black/10 bg-surface-elevated px-2.5 py-1.5 dark:border-white/10">
+                <code dir="ltr" className="truncate font-mono text-[11px] text-accent">
+                  {mainUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={handleCopyUrl}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-accent-soft px-2 py-1 text-[11px] font-medium text-accent hover:bg-accent hover:text-white"
+                >
+                  {copiedUrl ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedUrl ? copiedLabel : copyLabel}</span>
+                </button>
+              </div>
+              {companionStatus.localUrl && (
+                <>
+                  <p className="text-center text-[10.5px] text-ink-muted">
+                    {isHe
+                      ? 'כתובת קבועה לפי שם המחשב — לא משתנה בין רשתות, והטלפון נשאר מחובר גם ברשת אחרת.'
+                      : 'Fixed address by computer name: it does not change between networks, so the phone stays connected on other networks.'}
+                  </p>
+                  <details className="text-center text-[10.5px] text-ink-muted">
+                    <summary className="cursor-pointer">
+                      {isHe ? 'לא נפתח? כתובת חלופית' : "Doesn't open? Backup address"}
+                    </summary>
+                    <code dir="ltr" className="mt-1 block font-mono text-[11px] text-accent">
+                      {companionStatus.url}
+                    </code>
+                  </details>
+                </>
+              )}
             </div>
-            <p className="text-center text-[10.5px] text-ink-muted">
-              {isHe
-                ? 'כתובת קבועה לפי שם המחשב — לא משתנה בין רשתות. התחבר בה פעם אחת (עם קוד החיבור) והטלפון יישאר מחובר גם ברשת אחרת.'
-                : 'Fixed address by computer name: it does not change between networks. Pair through it once (with the pairing code) and the phone stays connected on other networks.'}
-            </p>
-          </div>
-        )}
+          );
+        })()}
 
         <div className="flex items-center gap-1.5 text-center text-[10.5px] text-ink-secondary">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />

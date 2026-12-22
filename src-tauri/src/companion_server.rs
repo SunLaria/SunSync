@@ -366,7 +366,11 @@ pub fn get_status(runtime: &CompanionRuntime, db: Option<&Database>) -> Companio
     let base_url = format!("http://{lan_ip}:{port}");
     let (pairing_url, pairing_code, pairing_expires_at) = if running {
         let pending = ensure_pairing_code(runtime);
-        let mut u = url::Url::parse(&format!("{base_url}/"))
+        // The QR points at the fixed name when there is one, so the phone keeps its saved pairing on any network
+        let pair_base = machine_local_name()
+            .map(|n| format!("http://{n}:{port}"))
+            .unwrap_or_else(|| base_url.clone());
+        let mut u = url::Url::parse(&format!("{pair_base}/"))
             .unwrap_or_else(|_| url::Url::parse("http://127.0.0.1/").unwrap());
         u.query_pairs_mut().append_pair("pair", &pending.code);
         (
