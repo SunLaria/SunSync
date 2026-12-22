@@ -401,7 +401,7 @@ pub fn run() {
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
-                .tooltip("SunSync — AI Study Assistant & Live Companion")
+                .tooltip("SunSync")
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
                     "open" => {
                         let _ = commands::show_main_panel(app_handle.clone(), Some(true));
