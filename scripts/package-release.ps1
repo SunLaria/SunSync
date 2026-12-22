@@ -159,7 +159,8 @@ try {
             }
             portable = @{ signature = $ZipSig; url = "$Base/SunSync-Portable.zip" }
         }
-        $Latest | ConvertTo-Json -Depth 6 | Set-Content -Path (Join-Path $ReleaseDir "latest.json") -Encoding UTF8
+        # UTF-8 WITHOUT a byte-order mark: the updater parses this file as strict JSON and rejects a BOM
+        [System.IO.File]::WriteAllText((Join-Path $ReleaseDir "latest.json"), ($Latest | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
     }
 
     Write-Host "[5/5] Generating SHA-256 Checksums & Release Manifest..." -ForegroundColor Cyan
