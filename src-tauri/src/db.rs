@@ -342,6 +342,22 @@ impl Database {
                 .map_err(|e| format!("Commit migration v2 failed: {e}"))?;
         }
 
+        if current_version < 3 {
+            let tx = conn
+                .transaction()
+                .map_err(|e| format!("Failed starting migration v3: {e}"))?;
+            // A phone's own id, so pairing the same phone again replaces its entry instead of adding one
+            tx.execute_batch("ALTER TABLE companion_sessions ADD COLUMN device_id TEXT;")
+                .map_err(|e| format!("Migration v3 failed: {e}"))?;
+            tx.execute(
+                "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (3, ?1)",
+                params![Utc::now().timestamp_millis()],
+            )
+            .map_err(|e| format!("Recording migration v3 failed: {e}"))?;
+            tx.commit()
+                .map_err(|e| format!("Commit migration v3 failed: {e}"))?;
+        }
+
         Ok(())
     }
 
@@ -692,8 +708,9 @@ impl Database {
         &self,
         token_hash: &str,
         device_label: &str,
+        device_id: Option<&str>,
         ttl_secs: i64,
-    ) -> Result<CompanionSessionRecord, String> {
+    ) -> Result<(CompanionSessionRecord, Vec<String>), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let now = Utc::now().timestamp_millis();
         let expires_at = now + ttl_secs.max(60) * 1000;
@@ -705,20 +722,41 @@ impl Database {
             clean_label
         };
 
+        // The same phone pairing again replaces its earlier entry
+        let mut replaced: Vec<String> = Vec::new();
+        if let Some(dev) = device_id {
+            let mut stmt = conn
+                .prepare("SELECT id FROM companion_sessions WHERE device_id = ?1 AND revoked = 0")
+                .map_err(|e| e.to_string())?;
+            replaced = stmt
+                .query_map(params![dev], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?
+                .filter_map(Result::ok)
+                .collect();
+            conn.execute(
+                "UPDATE companion_sessions SET revoked = 1 WHERE device_id = ?1 AND revoked = 0",
+                params![dev],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
         conn.execute(
-            "INSERT INTO companion_sessions (id, token_hash, device_label, created_at, expires_at, last_seen_at, revoked)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
-            params![id, token_hash, label, now, expires_at, now],
+            "INSERT INTO companion_sessions (id, token_hash, device_label, created_at, expires_at, last_seen_at, revoked, device_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
+            params![id, token_hash, label, now, expires_at, now, device_id],
         )
         .map_err(|e| e.to_string())?;
 
-        Ok(CompanionSessionRecord {
-            id,
-            device_label: label,
-            created_at: now,
-            expires_at,
-            last_seen_at: now,
-        })
+        Ok((
+            CompanionSessionRecord {
+                id,
+                device_label: label,
+                created_at: now,
+                expires_at,
+                last_seen_at: now,
+            },
+            replaced,
+        ))
     }
 
     /// Validates a hashed session token, updating `last_seen_at` and returning the session ID if valid.
@@ -981,8 +1019,8 @@ mod tests {
     #[test]
     fn companion_session_lifecycle_and_revocation() {
         let db = Database::open_in_memory().unwrap();
-        let sess = db
-            .create_companion_session("hash_abc", "iPhone Safari", 3600)
+        let (sess, _) = db
+            .create_companion_session("hash_abc", "iPhone Safari", None, 3600)
             .unwrap();
         assert_eq!(
             db.validate_companion_session("hash_abc").unwrap().as_deref(),
@@ -993,6 +1031,28 @@ mod tests {
         assert!(db.revoke_companion_session(&sess.id).unwrap());
         assert!(db.validate_companion_session("hash_abc").unwrap().is_none());
         assert_eq!(db.list_companion_sessions().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn pairing_the_same_phone_again_replaces_its_entry() {
+        let db = Database::open_in_memory().unwrap();
+        let (first, none) = db
+            .create_companion_session("h1", "iPhone Companion", Some("phone-a"), 3600)
+            .unwrap();
+        assert!(none.is_empty());
+        db.create_companion_session("h_other", "iPhone Companion", Some("phone-b"), 3600)
+            .unwrap();
+        let (second, replaced) = db
+            .create_companion_session("h2", "iPhone Companion", Some("phone-a"), 3600)
+            .unwrap();
+        assert_eq!(replaced, vec![first.id.clone()]);
+        assert!(db.validate_companion_session("h1").unwrap().is_none());
+        assert_eq!(db.validate_companion_session("h2").unwrap().as_deref(), Some(second.id.as_str()));
+        // the other phone and a pairing without an id are untouched
+        assert!(db.validate_companion_session("h_other").unwrap().is_some());
+        db.create_companion_session("h3", "iPhone Companion", None, 3600).unwrap();
+        db.create_companion_session("h4", "iPhone Companion", None, 3600).unwrap();
+        assert_eq!(db.list_companion_sessions().unwrap().len(), 4);
     }
 
     #[test]

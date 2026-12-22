@@ -3,7 +3,7 @@
 pub const APP_NAME: &str = "SunSync";
 pub const DB_FILENAME: &str = "sunsync.db";
 pub const LEGACY_DB_FILENAME: &str = "studylens.db";
-pub const DB_SCHEMA_VERSION: i64 = 2;
+pub const DB_SCHEMA_VERSION: i64 = 3;
 pub const DB_BACKUP_INTERVAL_SECS: u64 = 30 * 60;
 
 /// Network & AI proxy limits

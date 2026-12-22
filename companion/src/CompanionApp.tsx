@@ -38,6 +38,20 @@ import { useAppStore } from '@/store/useAppStore';
 import { ImageLightbox } from '@/components/ImageLightbox';
 import { MarkdownRenderer } from '@/components/MarkdownRenderer';
 
+/** This phone's own id: it stays when a session ends, so pairing again replaces the old entry on the PC. */
+function getDeviceId(): string {
+  try {
+    const saved = localStorage.getItem('sunsync_companion_device');
+    if (saved) return saved;
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    const id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem('sunsync_companion_device', id);
+    return id;
+  } catch {
+    return '';
+  }
+}
+
 export const CompanionApp: React.FC = () => {
   const [lang, setLang] = useState<AppLanguage>(() => {
     const saved = localStorage.getItem('studylens_companion_lang');
@@ -223,7 +237,9 @@ export const CompanionApp: React.FC = () => {
     fetch('/api/pair', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(pairCode ? { pairingCode: pairCode } : { pin: legacyPin }),
+      body: JSON.stringify(
+        pairCode ? { pairingCode: pairCode, deviceId: getDeviceId() } : { pin: legacyPin, deviceId: getDeviceId() }
+      ),
     })
       .then(async (res) => {
         if (!res.ok) {
@@ -642,7 +658,7 @@ export const CompanionApp: React.FC = () => {
       const res = await fetch('/api/pair', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pairingCode: compact, pin: cleaned }),
+        body: JSON.stringify({ pairingCode: compact, pin: cleaned, deviceId: getDeviceId() }),
       });
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));

@@ -78,6 +78,8 @@ struct PairRequestBody {
     pairing_code: Option<String>,
     pin: Option<String>,
     device_label: Option<String>,
+    /// The phone's own random id (kept in its browser), so pairing again replaces its old entry
+    device_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -738,14 +740,23 @@ async fn api_pair(
     let raw_token = generate_crypto_token(32);
     let token_hash = hash_session_token(&raw_token);
     let label = derive_device_label(&headers, body.device_label.as_deref());
+    let device_id = body
+        .device_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && d.len() <= 64 && d.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .map(str::to_string);
     let db = state.db.clone();
     let created = tokio::task::spawn_blocking(move || {
-        db.create_companion_session(&token_hash, &label, COMPANION_SESSION_TTL_SECS)
+        db.create_companion_session(&token_hash, &label, device_id.as_deref(), COMPANION_SESSION_TTL_SECS)
     })
     .await;
 
     match created {
-        Ok(Ok(sess)) => {
+        Ok(Ok((sess, replaced))) => {
+            for old in replaced {
+                let _ = state.runtime.session_ctrl_tx.send(SessionControlEvent::RevokeSessionId(old));
+            }
             // Immediately rotate a fresh single-use pairing code for any next device
             mint_pairing_code(&state.runtime);
             let _ = state
