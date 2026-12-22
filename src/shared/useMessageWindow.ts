@@ -4,6 +4,7 @@ import {
   EARLIER_STEP,
   earlierStart,
   initialStart,
+  isNearBuiltTop,
   needsEarlier,
   nextBackgroundStep,
   needsMoreToFill,
@@ -115,16 +116,23 @@ export function useMessageWindow({ scrollRef, convId, total, paused }: Options) 
     let timer = 0;
     let idle = 0;
     const schedule = () => {
+      const box = scrollRef.current;
+      // Close to the top of what is built (a fast fling gets there in a second or two) the next
+      // piece follows almost at once and does not wait for the scrolling to stop
+      const hurry = !!box && isNearBuiltTop(box.scrollTop, box.clientHeight);
       timer = window.setTimeout(() => {
         const run = () => {
+          const now = scrollRef.current;
+          const urgent = !!now && isNearBuiltTop(now.scrollTop, now.clientHeight);
           const scrolledRecently = performance.now() - lastScrollAtRef.current < 300;
           // A built piece changes `start`, which schedules the next one; when nothing was built
           // (scrolling, or the last piece is still being placed) try again shortly
-          if (scrolledRecently || !revealEarlier(stepRef.current)) schedule();
+          if ((scrolledRecently && !urgent) || !revealEarlier(stepRef.current)) schedule();
         };
-        if ('requestIdleCallback' in window) idle = window.requestIdleCallback(run, { timeout: 1500 });
+        if (hurry) run();
+        else if ('requestIdleCallback' in window) idle = window.requestIdleCallback(run, { timeout: 1500 });
         else run();
-      }, 180);
+      }, hurry ? 30 : 180);
     };
     schedule();
     return () => {

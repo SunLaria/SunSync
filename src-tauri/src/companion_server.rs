@@ -53,6 +53,9 @@ pub struct CompanionStatus {
     pub lan_ip: String,
     /// Base URL without credentials (safe to display / bookmark)
     pub url: String,
+    /// Stable address by computer name (`http://<name>.local:<port>`): it does not change with the
+    /// Wi-Fi network, so a phone that opens it keeps its saved pairing across networks
+    pub local_url: Option<String>,
     /// Short-lived single-use QR pairing URL (`/?pair=<code>`) — expires in 5 min & burned on first scan
     pub pairing_url: String,
     /// Short-lived 6-digit single-use code for manual entry (e.g., iOS Home Screen PWA)
@@ -274,6 +277,7 @@ fn is_valid_host_and_origin(headers: &HeaderMap, expected_port: u16) -> bool {
         host.split(':').next().unwrap_or("")
     };
     let host_ok = host_no_port.eq_ignore_ascii_case("localhost")
+        || machine_local_name().is_some_and(|n| host_no_port.eq_ignore_ascii_case(&n))
         || host_no_port
             .parse::<IpAddr>()
             .map(|ip| match ip {
@@ -325,6 +329,18 @@ fn derive_device_label(headers: &HeaderMap, explicit: Option<&str>) -> String {
     }
 }
 
+/// `<computer name>.local`, the multicast-DNS name phones can resolve on any network.
+fn machine_local_name() -> Option<String> {
+    let raw = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()?;
+    let name = raw.trim().trim_end_matches(".local").to_ascii_lowercase();
+    let valid = !name.is_empty()
+        && name.len() <= 63
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    valid.then(|| format!("{name}.local"))
+}
+
 pub fn detect_lan_ip() -> String {
     local_ip_address::local_ip()
         .map(|ip| ip.to_string())
@@ -367,6 +383,7 @@ pub fn get_status(runtime: &CompanionRuntime, db: Option<&Database>) -> Companio
         port,
         lan_ip,
         url: base_url,
+        local_url: machine_local_name().map(|n| format!("http://{n}:{port}")),
         pairing_url,
         pairing_code,
         pairing_expires_at,
@@ -528,12 +545,12 @@ pub async fn stop_server(runtime: &CompanionRuntime, app: &AppHandle, db: Option
     diagnostics::record("info", "companion", "Companion server stopped");
 }
 
-/// Re-detects LAN IP, restarts the server cleanly if the Wi-Fi network changed, and mints a fresh QR pairing code.
+/// Re-detects the LAN IP (the server keeps running: it listens on every interface) and mints a fresh QR pairing code.
 pub async fn refresh_network_and_qr(
     app: AppHandle,
     db: Arc<Database>,
     runtime: Arc<CompanionRuntime>,
-    dist_dir: PathBuf,
+    _dist_dir: PathBuf,
 ) -> Result<CompanionStatus, String> {
     if !runtime.running.load(Ordering::SeqCst) {
         return Ok(get_status(&runtime, Some(&db)));
@@ -544,16 +561,11 @@ pub async fn refresh_network_and_qr(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
-    let port = *runtime.port.lock().unwrap_or_else(|e| e.into_inner());
-    let pin = runtime.pin.lock().unwrap_or_else(|e| e.into_inner()).clone();
-
-    if current_ip != prev_ip {
-        diagnostics::record(
-            "info",
-            "companion.network",
-            format!("LAN IP changed ({prev_ip} -> {current_ip}); auto-restarting Companion server"),
-        );
-        return start_server(app, db, runtime, dist_dir, port, pin).await;
+    if current_ip != prev_ip && current_ip != "127.0.0.1" {
+        *runtime
+            .last_lan_ip
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = current_ip;
     }
 
     mint_pairing_code(&runtime);
@@ -563,12 +575,12 @@ pub async fn refresh_network_and_qr(
 }
 
 /// Lightweight background task that monitors Wi-Fi / LAN IP changes every few seconds while Companion
-/// is running and automatically restarts the server + pushes a fresh QR code on network switch.
+/// is running and pushes the new address + a fresh QR code on a network switch (without restarting).
 pub fn spawn_network_watcher(
     app: AppHandle,
     db: Arc<Database>,
     runtime: Arc<CompanionRuntime>,
-    dist_dir: PathBuf,
+    _dist_dir: PathBuf,
 ) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(COMPANION_NETWORK_POLL_SECS));
@@ -584,23 +596,21 @@ pub fn spawn_network_watcher(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
-            if !prev_ip.is_empty() && current_ip != prev_ip {
-                let port = *runtime.port.lock().unwrap_or_else(|e| e.into_inner());
-                let pin = runtime.pin.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            // The server listens on every interface, so a network switch needs no restart (a restart
+            // would drop every connected phone). Just refresh the address and the QR code.
+            // A momentary loopback reading means the adapter is mid-switch: wait for the real address.
+            if !prev_ip.is_empty() && current_ip != prev_ip && current_ip != "127.0.0.1" {
                 diagnostics::record(
                     "info",
                     "companion.network",
-                    format!("Detected network switch ({prev_ip} -> {current_ip}); restarting Companion"),
+                    format!("Network switch ({prev_ip} -> {current_ip}); address and QR refreshed, server kept running"),
                 );
-                let _ = start_server(
-                    app.clone(),
-                    db.clone(),
-                    runtime.clone(),
-                    dist_dir.clone(),
-                    port,
-                    pin,
-                )
-                .await;
+                *runtime
+                    .last_lan_ip
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = current_ip;
+                mint_pairing_code(&runtime);
+                let _ = app.emit("companion-status-changed", get_status(&runtime, Some(&db)));
             }
         }
     });

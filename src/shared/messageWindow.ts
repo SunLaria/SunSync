@@ -60,8 +60,16 @@ export function needsMoreToFill(start: number, clientHeight: number, scrollHeigh
   return start > 0 && clientHeight > 0 && scrollHeight < clientHeight * 2.5;
 }
 
+/** Within this many screens of the top, the background build keeps going even while the reader scrolls. */
+export const HURRY_SCREENS = 8;
+
+/** The reader is close enough to the top of what is built that the build must not wait for a pause. */
+export function isNearBuiltTop(scrollTop: number, clientHeight: number): boolean {
+  return clientHeight > 0 && scrollTop < clientHeight * HURRY_SCREENS;
+}
+
 /**
- * While the reader scrolls: older messages are needed within four screens of the top.
+ * While the reader scrolls: older messages are needed within six screens of the top.
  * The background build normally stays well ahead; this is for a fast flick right after opening.
  * Not used right after a conversation opens, when the view has not been placed yet and sits at the top.
  */
@@ -72,5 +80,5 @@ export function needsEarlier(
   scrollHeight: number
 ): boolean {
   if (start <= 0 || clientHeight <= 0) return false;
-  return scrollTop < clientHeight * 4 || needsMoreToFill(start, clientHeight, scrollHeight);
+  return scrollTop < clientHeight * 6 || needsMoreToFill(start, clientHeight, scrollHeight);
 }

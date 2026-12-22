@@ -6,6 +6,7 @@ import {
   earlierStart,
   initialStart,
   needsEarlier,
+  isNearBuiltTop,
   MAX_BACKGROUND_STEP,
   needsMoreToFill,
   nextBackgroundStep,
@@ -48,8 +49,8 @@ describe('messageWindow', () => {
 
   it('asks for older messages near the top, not far from it', () => {
     expect(needsEarlier(100, 100, 600, 12000)).toBe(true);
-    expect(needsEarlier(100, 2399, 600, 12000)).toBe(true);
-    expect(needsEarlier(100, 2401, 600, 12000)).toBe(false);
+    expect(needsEarlier(100, 3599, 600, 12000)).toBe(true);
+    expect(needsEarlier(100, 3601, 600, 12000)).toBe(false);
     expect(needsEarlier(100, 9000, 600, 12000)).toBe(false);
   });
 
@@ -99,5 +100,11 @@ describe('messageWindow', () => {
   it('never asks when everything is already built or there is no room yet', () => {
     expect(needsEarlier(0, 0, 600, 100)).toBe(false);
     expect(needsEarlier(50, 0, 0, 0)).toBe(false);
+  });
+
+  it('builds without waiting for a pause within eight screens of the top', () => {
+    expect(isNearBuiltTop(4700, 600)).toBe(true);
+    expect(isNearBuiltTop(4900, 600)).toBe(false);
+    expect(isNearBuiltTop(0, 0)).toBe(false);
   });
 });

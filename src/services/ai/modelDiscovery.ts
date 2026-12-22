@@ -10,8 +10,7 @@ import { PROVIDER_CATALOG, type ModelOption } from './types';
 async function discoverCliModels(providerId: ProviderId): Promise<ModelOption[]> {
   const cli = PROVIDER_CATALOG[providerId].cli;
   if (!cli) return [];
-  // agy is only ever launched by an explicit request (see tauriApi.cliDetect)
-  const status = await tauriApi.cliDetect(cli, cli === 'agy').catch(() => null);
+  const status = await tauriApi.cliDetect(cli).catch(() => null);
   if (!status?.found || status.loggedIn === false) return [];
   const rows = await tauriApi.cliListModels(cli).catch(() => []);
   return rows.map((m, i) => ({

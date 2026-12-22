@@ -141,6 +141,8 @@ export interface CompanionStatus {
   port: number;
   lanIp: string;
   url: string;
+  /** Stable address by computer name (does not change with the network), when available */
+  localUrl?: string | null;
   /** Short-lived single-use QR pairing URL (`/?pair=<code>`) */
   pairingUrl: string;
   /** Short-lived 6-digit single-use pairing code for manual entry (e.g., iOS Home Screen PWA) */
