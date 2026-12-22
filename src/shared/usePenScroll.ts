@@ -65,6 +65,8 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
   const selectDragRef = useRef<{ pointerId: number; anchor: TextRange | null } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const momentumRafRef = useRef<number | null>(null);
+  /** True from a pen press until it lifts: the browser must not drag the text under it away. */
+  const penDownRef = useRef(false);
 
   const clearTimers = useCallback(() => {
     if (longPressTimerRef.current !== null) {
@@ -78,6 +80,18 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
   }, []);
 
   useEffect(() => () => clearTimers(), [clearTimers]);
+
+  // A word the pen holds gets picked by the browser, and moving the pen would then drag that word
+  // around (and drop it into a text box). The pen only ever scrolls or selects here.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const noDrag = (e: Event) => {
+      if (penDownRef.current && e.cancelable) e.preventDefault();
+    };
+    el.addEventListener('dragstart', noDrag);
+    return () => el.removeEventListener('dragstart', noDrag);
+  }, [scrollRef]);
 
   // The browser must not scroll, pick a word or open a menu while the pen is selecting.
   // Fingers are unaffected: only a pen press starts a selection drag. Attached only in select
@@ -109,6 +123,7 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.pointerType !== 'pen') return;
+      penDownRef.current = true;
 
       // Allow normal clicks on interactive controls unless user starts dragging
       const target = e.target as HTMLElement | null;
@@ -220,6 +235,7 @@ export function usePenScroll(scrollRef: React.RefObject<HTMLDivElement | null>) 
   const finishGesture = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.pointerType !== 'pen') return;
+      penDownRef.current = false;
       if (longPressTimerRef.current !== null) {
         window.clearTimeout(longPressTimerRef.current);
         longPressTimerRef.current = null;
